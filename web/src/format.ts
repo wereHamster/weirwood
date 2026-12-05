@@ -28,3 +28,20 @@ const monthDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeri
 export function formatTimeTick(date: Date, spanSeconds: number): string {
   return spanSeconds > 2 * 24 * 3600 ? monthDay.format(date) : hourMinute.format(date);
 }
+
+const bitUnits = ["b/s", "kb/s", "Mb/s", "Gb/s", "Tb/s"] as const;
+
+export function formatBitRate(value: number): string {
+  let unit = 0;
+  while (Math.abs(value) >= 1000 && unit < bitUnits.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${compact.format(value)} ${bitUnits[unit]}`;
+}
+
+const wholePercent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 0 });
+
+export function formatRatio(value: number): string {
+  return wholePercent.format(value);
+}

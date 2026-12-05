@@ -4,80 +4,91 @@ import { scaleLinear, scaleTime } from "d3-scale";
 import { area, line } from "d3-shape";
 import * as React from "react";
 
-import type { Chart, Sample } from "./api";
+import type { Sample } from "./api";
 import { formatTimeTick, timeFormat } from "./format";
+import type { ChartData, ChartSeries } from "./metrics";
+import { backgroundVariants, fillVariants, strokeVariants } from "./seriesColors";
 import { chartColors, colors } from "./tokens.stylex";
 import { useElementSize } from "./useElementSize";
 import { useSettledState } from "./useSettledState";
 
 const height = 200;
-const margin = { top: 12, right: 72, bottom: 24, left: 56 };
+const margin = { top: 12, right: 72, bottom: 24, left: 64 };
 
 type Point = [ts: number, value: number | null];
 
-const bisectTs = bisector((sample: Sample) => sample[0]);
+const bisectNumber = bisector((ts: number) => ts);
 
 export interface LineChartProps {
   label: string;
-  chart: Chart;
-  color: "blue" | "peach";
+  chart: ChartData;
   formatValue: (value: number) => string;
   formatTick: (value: number) => string;
 }
 
 export function LineChart(props: LineChartProps) {
-  const { label, chart, color, formatValue, formatTick } = props;
+  const { label, chart, formatValue, formatTick } = props;
 
   const [ref, size] = useElementSize<HTMLDivElement>();
   const settledState = useSettledState({ busy: false, settling: size === undefined });
   const [activeIndex, setActiveIndex] = React.useState<number | null>(null);
 
-  const { points } = chart;
+  const { series } = chart;
   const width = size?.width ?? 0;
+  const single = series.length === 1 ? series[0] : undefined;
+
+  const timestamps = React.useMemo(
+    () => [...new Set(series.flatMap((s) => s.points.map(([ts]) => ts)))].sort((a, b) => a - b),
+    [series],
+  );
+  const lookups = React.useMemo(() => series.map((s) => new Map(s.points)), [series]);
 
   const x = scaleTime()
     .domain([chart.from * 1000, chart.to * 1000])
     .range([margin.left, Math.max(margin.left, width - margin.right)]);
-  const dataMax = Math.max(0, ...points.map(([, value]) => value));
+  const dataMax = Math.max(0, ...series.flatMap((s) => s.points.map(([, value]) => value)));
   const y = scaleLinear()
     .domain([0, chart.max ?? (dataMax || 1)])
     .nice()
     .range([height - margin.bottom, margin.top]);
 
-  const withGaps = React.useMemo(() => insertGaps(points, chart.step), [points, chart.step]);
-  const lineData = line<Point>()
+  const lineFor = line<Point>()
     .defined(([, value]) => value !== null)
     .x(([ts]) => x(ts * 1000))
-    .y(([, value]) => y(value ?? 0))(withGaps);
-  const areaData = area<Point>()
+    .y(([, value]) => y(value ?? 0));
+  const areaFor = area<Point>()
     .defined(([, value]) => value !== null)
     .x(([ts]) => x(ts * 1000))
     .y0(y(0))
-    .y1(([, value]) => y(value ?? 0))(withGaps);
+    .y1(([, value]) => y(value ?? 0));
 
-  const last = points.at(-1);
-  const active = activeIndex === null ? undefined : points[activeIndex];
+  const activeTs = activeIndex === null ? undefined : timestamps[activeIndex];
+  const lastTs = timestamps.at(-1);
 
   function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (timestamps.length === 0) {
+      return;
+    }
     const rect = event.currentTarget.getBoundingClientRect();
     const ts = x.invert(event.clientX - rect.left).getTime() / 1000;
-    setActiveIndex(points.length > 0 ? bisectTs.center(points, ts) : null);
+    setActiveIndex(bisectNumber.center(timestamps, ts));
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (points.length === 0) {
+    if (timestamps.length === 0) {
       return;
     }
-    const current = activeIndex ?? points.length - 1;
+    const lastIndex = timestamps.length - 1;
+    const current = activeIndex ?? lastIndex;
     const next =
       event.key === "ArrowLeft"
         ? Math.max(0, current - 1)
         : event.key === "ArrowRight"
-          ? Math.min(points.length - 1, current + 1)
+          ? Math.min(lastIndex, current + 1)
           : event.key === "Home"
             ? 0
             : event.key === "End"
-              ? points.length - 1
+              ? lastIndex
               : undefined;
     if (next !== undefined) {
       event.preventDefault();
@@ -85,19 +96,25 @@ export function LineChart(props: LineChartProps) {
     }
   }
 
+  const readout = (ts: number) =>
+    series.flatMap((s, i) => {
+      const value = lookups[i]?.get(ts);
+      return value === undefined ? [] : [{ series: s, value }];
+    });
+
   return (
     <div
       ref={ref}
       role="slider"
       aria-label={label}
       aria-valuemin={0}
-      aria-valuemax={Math.max(0, points.length - 1)}
-      aria-valuenow={activeIndex ?? Math.max(0, points.length - 1)}
-      aria-valuetext={valueText(active ?? last, formatValue)}
+      aria-valuemax={Math.max(0, timestamps.length - 1)}
+      aria-valuenow={activeIndex ?? Math.max(0, timestamps.length - 1)}
+      aria-valuetext={valueText(activeTs ?? lastTs, readout, formatValue)}
       tabIndex={0}
       onPointerMove={onPointerMove}
       onPointerLeave={() => setActiveIndex(null)}
-      onFocus={() => setActiveIndex(points.length > 0 ? points.length - 1 : null)}
+      onFocus={() => setActiveIndex(timestamps.length > 0 ? timestamps.length - 1 : null)}
       onBlur={() => setActiveIndex(null)}
       onKeyDown={onKeyDown}
       {...stylex.props(styles.root)}
@@ -130,56 +147,99 @@ export function LineChart(props: LineChartProps) {
               {formatTimeTick(tick, chart.to - chart.from)}
             </text>
           ))}
-          {areaData && <path d={areaData} {...stylex.props(styles.area, fillVariants[color])} />}
-          {lineData && <path d={lineData} {...stylex.props(styles.line, strokeVariants[color])} />}
-          {last && !active && (
-            <>
-              <circle cx={x(last[0] * 1000)} cy={y(last[1])} r={4} {...stylex.props(styles.dot, fillVariants[color])} />
-              <text x={x(last[0] * 1000) + 10} y={y(last[1])} dy="0.32em" {...stylex.props(styles.endLabel)}>
-                {formatValue(last[1])}
-              </text>
-            </>
-          )}
-          {active && (
+          {series.map((s) => {
+            const points = insertGaps(s.points, chart.step);
+            const areaPath = single ? areaFor(points) : null;
+            const linePath = lineFor(points);
+            return (
+              <g key={s.key}>
+                {areaPath && <path d={areaPath} {...stylex.props(styles.area, fillVariants[s.color])} />}
+                {linePath && <path d={linePath} {...stylex.props(styles.line, strokeVariants[s.color])} />}
+              </g>
+            );
+          })}
+          {single && activeTs === undefined && <EndMarker series={single} x={x} y={y} formatValue={formatValue} />}
+          {activeTs !== undefined && (
             <>
               <line
-                x1={x(active[0] * 1000)}
-                x2={x(active[0] * 1000)}
+                x1={x(activeTs * 1000)}
+                x2={x(activeTs * 1000)}
                 y1={margin.top}
                 y2={height - margin.bottom}
                 {...stylex.props(styles.crosshair)}
               />
-              <circle
-                cx={x(active[0] * 1000)}
-                cy={y(active[1])}
-                r={4}
-                {...stylex.props(styles.dot, fillVariants[color])}
-              />
+              {readout(activeTs).map(({ series: s, value }) => (
+                <circle
+                  key={s.key}
+                  cx={x(activeTs * 1000)}
+                  cy={y(value)}
+                  r={4}
+                  {...stylex.props(styles.dot, fillVariants[s.color])}
+                />
+              ))}
             </>
           )}
         </svg>
       )}
-      {size && active && (
+      {size && activeTs !== undefined && (
         <div
           {...stylex.props(styles.tooltip)}
           style={{
-            left: Math.min(x(active[0] * 1000) + 12, width - 180),
+            left: x(activeTs * 1000) + 196 > width ? x(activeTs * 1000) - 12 - 180 : x(activeTs * 1000) + 12,
             top: margin.top,
           }}
         >
-          <span {...stylex.props(styles.tooltipValue)}>
-            <span {...stylex.props(styles.key, backgroundVariants[color])} />
-            {formatValue(active[1])}
-          </span>
-          <span {...stylex.props(styles.tooltipTime)}>{timeFormat.format(active[0] * 1000)}</span>
+          <span {...stylex.props(styles.tooltipTime)}>{timeFormat.format(activeTs * 1000)}</span>
+          {readout(activeTs).map(({ series: s, value }) => (
+            <span key={s.key} {...stylex.props(styles.tooltipRow)}>
+              <span {...stylex.props(styles.key, backgroundVariants[s.color])} />
+              <span {...stylex.props(styles.tooltipValue)}>{formatValue(value)}</span>
+              {!single && <span {...stylex.props(styles.tooltipLabel)}>{s.label}</span>}
+            </span>
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-function valueText(sample: Sample | undefined, formatValue: (value: number) => string) {
-  return sample ? `${formatValue(sample[1])} at ${timeFormat.format(sample[0] * 1000)}` : "No data";
+export interface EndMarkerProps {
+  series: ChartSeries;
+  x: (date: number) => number;
+  y: (value: number) => number;
+  formatValue: (value: number) => string;
+}
+
+function EndMarker(props: EndMarkerProps) {
+  const { series, x, y, formatValue } = props;
+
+  const last = series.points.at(-1);
+  if (!last) {
+    return null;
+  }
+
+  return (
+    <>
+      <circle cx={x(last[0] * 1000)} cy={y(last[1])} r={4} {...stylex.props(styles.dot, fillVariants[series.color])} />
+      <text x={x(last[0] * 1000) + 10} y={y(last[1])} dy="0.32em" {...stylex.props(styles.endLabel)}>
+        {formatValue(last[1])}
+      </text>
+    </>
+  );
+}
+
+function valueText(
+  ts: number | undefined,
+  readout: (ts: number) => { series: ChartSeries; value: number }[],
+  formatValue: (value: number) => string,
+) {
+  if (ts === undefined) {
+    return "No data";
+  }
+  const values = readout(ts)
+    .map(({ series, value }) => `${series.label} ${formatValue(value)}`)
+    .join(", ");
+  return `${values} at ${timeFormat.format(ts * 1000)}`;
 }
 
 function insertGaps(points: Sample[], step: number): Point[] {
@@ -253,8 +313,9 @@ const styles = stylex.create({
     position: "absolute",
     display: "flex",
     flexDirection: "column",
-    gap: 2,
-    paddingBlock: 6,
+    gap: 4,
+    minWidth: 140,
+    paddingBlock: 8,
     paddingInline: 10,
     borderWidth: 1,
     borderStyle: "solid",
@@ -265,38 +326,30 @@ const styles = stylex.create({
     pointerEvents: "none",
     whiteSpace: "nowrap",
   },
-  tooltipValue: {
+  tooltipTime: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  tooltipRow: {
     display: "flex",
     alignItems: "center",
     gap: 6,
+  },
+  tooltipValue: {
     color: colors.text,
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: 600,
     fontVariantNumeric: "tabular-nums",
   },
-  tooltipTime: {
+  tooltipLabel: {
     color: colors.textMuted,
     fontSize: 12,
   },
   key: {
     display: "inline-block",
+    flexShrink: 0,
     width: 12,
     height: 2,
     borderRadius: 1,
   },
-});
-
-const strokeVariants = stylex.create({
-  blue: { stroke: chartColors.blue },
-  peach: { stroke: chartColors.peach },
-});
-
-const fillVariants = stylex.create({
-  blue: { fill: chartColors.blue },
-  peach: { fill: chartColors.peach },
-});
-
-const backgroundVariants = stylex.create({
-  blue: { backgroundColor: chartColors.blue },
-  peach: { backgroundColor: chartColors.peach },
 });

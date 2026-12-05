@@ -17,9 +17,18 @@ export const colors = stylex.defineVars({
 export const chartColors = stylex.defineVars({
   blue: { default: "#6fa3e8", [DARK]: "#6b9fe6" },
   peach: { default: "#f0906a", [DARK]: "#e0805a" },
+  aqua: { default: "#3fbf9f", [DARK]: "#2fae8f" },
+  yellow: { default: "#dba52c", [DARK]: "#be9026" },
+  magenta: { default: "#e586b4", [DARK]: "#d9709f" },
+  green: { default: "#62b866", [DARK]: "#4fa654" },
   grid: { default: "#f0eeed", [DARK]: "#38322f" },
   baseline: { default: "#d6d3d1", [DARK]: "#57534e" },
   crosshair: { default: "#a8a29e", [DARK]: "#78716c" },
+});
+
+export const statusColors = stylex.defineVars({
+  warning: "#fbb315",
+  critical: "#dc3c3d",
 });
 
 export const fonts = stylex.defineVars({

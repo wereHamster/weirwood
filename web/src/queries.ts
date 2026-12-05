@@ -1,6 +1,6 @@
 import { keepPreviousData, QueryClient, queryOptions } from "@tanstack/react-query";
 
-import { type Chart, fetchJSON, isRetryable, type Sample, type Series, type Target } from "./api";
+import { fetchJSON, isRetryable, type QueryResult, type Sample, type Series, type Target } from "./api";
 import { type RangeKey, ranges } from "./ranges";
 
 const maxAttempts = 4;
@@ -33,17 +33,50 @@ export function samplesQuery(seriesId: number) {
   });
 }
 
-export type ChartKind = "cpu" | "memory";
+/**
+ * A query against `/api/targets/{id}/query`. `selector` is a Prometheus series selector.
+ */
+export interface MetricQuery {
+  selector: string;
+  rate?: boolean;
+  agg?: "sum" | "avg" | "min" | "max";
+  by?: string[];
+}
 
-export function chartQuery(targetId: string, kind: ChartKind, range: RangeKey) {
+export type TimeWindow = { range: RangeKey } | { lastSeconds: number };
+
+export interface MetricQueryOptions {
+  window: TimeWindow;
+  /**
+   * @defaultValue 300
+   */
+  points?: number;
+}
+
+export function metricQuery(targetId: string, query: MetricQuery, options: MetricQueryOptions) {
+  const { window, points = 300 } = options;
+
   return queryOptions({
-    queryKey: ["targets", targetId, "charts", kind, range],
+    queryKey: ["targets", targetId, "query", query, window, points],
     queryFn: () => {
       const to = Math.floor(Date.now() / 1000);
-      const from = to - ranges[range].seconds;
-      return fetchJSON<Chart>(
-        `/api/targets/${encodeURIComponent(targetId)}/charts/${kind}?from=${from}&to=${to}&points=300`,
-      );
+      const seconds = "range" in window ? ranges[window.range].seconds : window.lastSeconds;
+      const params = new URLSearchParams({
+        selector: query.selector,
+        from: String(to - seconds),
+        to: String(to),
+        points: String(points),
+      });
+      if (query.rate) {
+        params.set("rate", "true");
+      }
+      if (query.agg) {
+        params.set("agg", query.agg);
+      }
+      if (query.by) {
+        params.set("by", query.by.join(","));
+      }
+      return fetchJSON<QueryResult>(`/api/targets/${encodeURIComponent(targetId)}/query?${params}`);
     },
     placeholderData: keepPreviousData,
     refetchInterval: 15_000,

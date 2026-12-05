@@ -1,9 +1,10 @@
 mod api;
-mod charts;
 mod config;
 mod db;
 mod exposition;
+mod query;
 mod scrape;
+mod selector;
 mod web;
 
 use std::path::PathBuf;

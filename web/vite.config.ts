@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true }), stylex.vite(), react()],
   server: {
     proxy: {
-      "/api": "http://127.0.0.1:8080",
+      "/api": { target: process.env.WEIRWOOD_API ?? "http://127.0.0.1:8080", changeOrigin: true },
     },
   },
 });

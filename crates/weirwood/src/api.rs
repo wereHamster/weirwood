@@ -11,7 +11,11 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::{charts, db};
+use crate::{
+    db,
+    query::{self, Aggregation, Window},
+    selector::Selector,
+};
 
 #[derive(Clone)]
 struct AppState {
@@ -24,8 +28,7 @@ pub fn router(pool: SqlitePool, scrape_interval: Duration) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/targets", get(targets))
         .route("/api/targets/{id}/series", get(series))
-        .route("/api/targets/{id}/charts/cpu", get(cpu_chart))
-        .route("/api/targets/{id}/charts/memory", get(memory_chart))
+        .route("/api/targets/{id}/query", get(run_query))
         .route("/api/series/{id}/samples", get(samples))
         .fallback(crate::web::handler)
         .with_state(AppState {
@@ -71,52 +74,64 @@ async fn samples(
 }
 
 #[derive(Deserialize)]
-struct ChartQuery {
+struct QueryParams {
+    selector: String,
+    #[serde(default)]
+    rate: bool,
+    agg: Option<Aggregation>,
+    by: Option<String>,
     from: Option<i64>,
     to: Option<i64>,
     points: Option<i64>,
 }
 
-impl ChartQuery {
-    fn window(&self, state: &AppState) -> Result<charts::Window, Error> {
-        let (from, to) = Range {
-            from: self.from,
-            to: self.to,
-        }
-        .resolve();
-        if from >= to {
-            return Err(Error::BadRequest("`from` must be before `to`"));
-        }
-        let points = self.points.unwrap_or(300).clamp(10, 2000);
-        Ok(charts::Window::new(
-            from,
-            to,
-            points,
-            state.scrape_interval.as_secs() as i64,
-        ))
+async fn run_query(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Query(params): Query<QueryParams>,
+) -> Result<Json<query::QueryResult>, Error> {
+    let selector: Selector = params
+        .selector
+        .parse()
+        .map_err(|err| Error::BadRequest(format!("invalid selector: {err}")))?;
+
+    let (from, to) = Range {
+        from: params.from,
+        to: params.to,
+    }
+    .resolve();
+    if from >= to {
+        return Err(Error::BadRequest("`from` must be before `to`".to_owned()));
+    }
+    let points = params.points.unwrap_or(300).clamp(1, 2000);
+    let window = Window::new(from, to, points, state.scrape_interval.as_secs() as i64);
+
+    let by = params
+        .by
+        .map(|by| {
+            by.split(',')
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let query = query::Query {
+        selector,
+        rate: params.rate,
+        aggregation: params.agg.map(|agg| (agg, by)),
+    };
+
+    match query::run(&state.pool, id, &query, &window).await {
+        Ok(result) => Ok(Json(result)),
+        Err(err @ query::Error::TooManySeries(_)) => Err(Error::BadRequest(err.to_string())),
+        Err(err) => Err(Error::Internal(err.into())),
     }
 }
 
-async fn cpu_chart(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<ChartQuery>,
-) -> Result<Json<charts::Chart>, Error> {
-    let window = query.window(&state)?;
-    Ok(Json(charts::cpu(&state.pool, id, &window).await?))
-}
-
-async fn memory_chart(
-    State(state): State<AppState>,
-    Path(id): Path<Uuid>,
-    Query(query): Query<ChartQuery>,
-) -> Result<Json<charts::Chart>, Error> {
-    let window = query.window(&state)?;
-    Ok(Json(charts::memory(&state.pool, id, &window).await?))
-}
-
 enum Error {
-    BadRequest(&'static str),
+    BadRequest(String),
     Internal(anyhow::Error),
 }
 

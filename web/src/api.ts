@@ -14,12 +14,11 @@ export interface Series {
 
 export type Sample = [ts: number, value: number];
 
-export interface Chart {
+export interface QueryResult {
   from: number;
   to: number;
   step: number;
-  max: number | null;
-  points: Sample[];
+  series: { labels: Record<string, string>; points: Sample[] }[];
 }
 
 export class HttpError extends Error {

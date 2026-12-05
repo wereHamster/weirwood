@@ -29,3 +29,10 @@ In `weirwood.toml`, set `database = "data/weirwood.db"` and list the hosts that 
 Debug builds read `web/dist` from disk on every request, so a running daemon serves the output of the latest `pnpm --dir web build` without a restart.
 Release builds embed `web/dist` at compile time, so build the frontend first.
 For hot reloading, run `pnpm --dir web dev`, which proxies `/api` to the daemon on port 8080.
+Set `WEIRWOOD_API` (e.g. `WEIRWOOD_API=http://server:8080 pnpm --dir web dev`) to develop the UI against a remote daemon.
+
+## Query API
+
+Charts are built from a single endpoint, so new charts need no backend changes.
+`GET /api/targets/{id}/query` takes a Prometheus series selector (`selector`, e.g. `node_network_receive_bytes_total{device=~"en.*"}`), an optional per-second `rate=true` for counters, an optional aggregation (`agg=sum|avg|min|max` with `by=label,...`), and a time window (`from`, `to`, `points`).
+The chart definitions and derived values live in `web/src/metrics.ts`.
