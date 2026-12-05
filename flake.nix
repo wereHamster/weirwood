@@ -28,6 +28,7 @@
               clippy
               rust-analyzer
               nil
+              sqlite
               nixfmt
               direnv
               nix-direnv

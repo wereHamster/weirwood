@@ -1,3 +1,84 @@
-fn main() {
-    println!("weirwood");
+mod api;
+mod config;
+mod db;
+mod exposition;
+mod scrape;
+
+use std::path::PathBuf;
+
+use anyhow::Context;
+use tokio::{net::TcpListener, task::JoinSet};
+use tokio_util::sync::CancellationToken;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let config_path: PathBuf = std::env::args_os()
+        .nth(1)
+        .context("usage: weirwood <config.toml>")?
+        .into();
+    let config = config::Config::load(&config_path)
+        .with_context(|| format!("failed to load {}", config_path.display()))?;
+
+    let pool = db::connect(&config.database)
+        .await
+        .with_context(|| format!("failed to open {}", config.database.display()))?;
+
+    let client = reqwest::Client::builder()
+        .timeout(config.scrape.timeout())
+        .build()?;
+
+    let shutdown = CancellationToken::new();
+    let mut scrapers = JoinSet::new();
+    for target in config.targets {
+        let target_id = db::upsert_target(&pool, &target).await?;
+        scrapers.spawn(scrape::run(
+            pool.clone(),
+            client.clone(),
+            target,
+            target_id,
+            config.scrape.interval(),
+            shutdown.clone(),
+        ));
+    }
+
+    let listener = TcpListener::bind(config.listen).await?;
+    tracing::info!(listen = %config.listen, targets = scrapers.len(), "weirwood started");
+
+    axum::serve(listener, api::router(pool.clone()))
+        .with_graceful_shutdown({
+            let shutdown = shutdown.clone();
+            async move {
+                shutdown_signal().await;
+                shutdown.cancel();
+            }
+        })
+        .await?;
+
+    scrapers.join_all().await;
+    pool.close().await;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = tokio::signal::ctrl_c();
+
+    #[cfg(unix)]
+    {
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("failed to install SIGTERM handler");
+        tokio::select! {
+            _ = ctrl_c => {}
+            _ = sigterm.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    ctrl_c.await.ok();
 }

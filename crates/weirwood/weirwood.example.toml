@@ -1,0 +1,18 @@
+database = "/var/lib/weirwood/weirwood.db"
+listen = "127.0.0.1:8080"
+
+[scrape]
+interval_secs = 15
+timeout_secs = 10
+
+[[targets]]
+name = "server-1"
+kind = "host"
+url = "http://server-1:9100/metrics"
+attributes = { os = "nixos", arch = "x86_64" }
+
+[[targets]]
+name = "vm-1"
+kind = "microvm"
+url = "http://vm-1:9100/metrics"
+ephemeral = true
