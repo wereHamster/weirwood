@@ -37,11 +37,16 @@ function TargetPage() {
       </header>
       <TimeRange value={range} />
       {target.data?.kind === "network" ? (
-        <NetworkDeviceOverview targetId={targetId} window={window} />
+        <NetworkDeviceOverview key={targetId} targetId={targetId} window={window} />
       ) : target.data?.attributes["host.name"] !== undefined ? (
-        <VmOverview target={target.data} host={vmHost(target.data, targets.data ?? [])} window={window} />
+        <VmOverview
+          key={targetId}
+          target={target.data}
+          host={vmHost(target.data, targets.data ?? [])}
+          window={window}
+        />
       ) : (
-        target.data && <HostOverview targetId={targetId} window={window} />
+        target.data && <HostOverview key={targetId} targetId={targetId} window={window} />
       )}
     </div>
   );

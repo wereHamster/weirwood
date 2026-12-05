@@ -73,3 +73,7 @@ export function vmTrafficChart(result: QueryResult): ChartData {
     ],
   };
 }
+
+export function guestReported(result: QueryResult): boolean {
+  return result.series.some((s) => s.points.some(([, value]) => value >= 1));
+}

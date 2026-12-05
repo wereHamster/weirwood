@@ -89,13 +89,18 @@ export const networkCarrierQuery: MetricQuery = {
   selector: `node_network_carrier{device=~"${interfacePattern}"}`,
 };
 
-export function devicesWithCarrier(result: QueryResult): Set<string> {
-  return new Set(
-    result.series
-      .filter((s) => (s.points.at(-1)?.[1] ?? 0) >= 1)
-      .map((s) => s.labels.device ?? "")
-      .filter((device) => device !== ""),
-  );
+/**
+ * Undefined when the exporter does not report carrier state at all, e.g. without the netclass collector.
+ */
+export function devicesWithCarrier(result: QueryResult): string[] | undefined {
+  if (result.series.length === 0) {
+    return undefined;
+  }
+  return result.series
+    .filter((s) => (s.points.at(-1)?.[1] ?? 0) >= 1)
+    .map((s) => s.labels.device ?? "")
+    .filter((device) => device !== "")
+    .sort();
 }
 
 export const networkReceiveQuery: MetricQuery = {
@@ -123,9 +128,9 @@ const physicalColors = seriesColors.filter((color) => color !== tailscaleColor);
 /**
  * Without `carrier`, interfaces that had no traffic in the window are hidden instead.
  */
-export function networkChart(result: QueryResult, carrier?: Set<string>): NetworkChartData {
+export function networkChart(result: QueryResult, carrier?: string[]): NetworkChartData {
   const active = result.series
-    .filter((s) => (carrier ? carrier.has(s.labels.device ?? "") : s.points.some(([, value]) => value > 0)))
+    .filter((s) => (carrier ? carrier.includes(s.labels.device ?? "") : s.points.some(([, value]) => value > 0)))
     .map((s) => ({ device: s.labels.device ?? "", points: s.points }))
     .sort((a, b) => Number(isTailscale(a.device)) - Number(isTailscale(b.device)) || a.device.localeCompare(b.device));
 

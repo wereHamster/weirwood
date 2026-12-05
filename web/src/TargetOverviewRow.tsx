@@ -9,7 +9,7 @@ import { colors, statusColors } from "./tokens.stylex";
 import { UtilizationStrip } from "./UtilizationStrip";
 import { useDeviceStrips, useHostStrips, useVmStrips } from "./useUtilization";
 import { isUp, upQuery } from "./utilization";
-import { vmHost } from "./vmMetrics";
+import { guestReported, vmHost } from "./vmMetrics";
 
 export interface TargetOverviewRowProps {
   target: Target;
@@ -44,6 +44,28 @@ function VmRow(props: TargetOverviewRowProps) {
   const { target, range } = props;
   const targets = useQuery(targetsQuery);
   const host = vmHost(target, targets.data ?? []);
+  const guest = useQuery({ ...metricQuery(target.id, upQuery, { window: { range } }), select: guestReported });
+
+  return guest.data ? (
+    <GuestVmRow target={target} host={host} range={range} />
+  ) : (
+    <HostSideVmRow target={target} host={host} range={range} />
+  );
+}
+
+export interface VmRowProps extends TargetOverviewRowProps {
+  host: Target | undefined;
+}
+
+function GuestVmRow(props: VmRowProps) {
+  const { target, host, range } = props;
+  const guestStrips = useHostStrips(target.id, range).filter((strip) => strip.kind !== "link");
+  const strips = [...useVmStrips(target, host, range), ...guestStrips];
+  return <Row target={target} strips={strips} />;
+}
+
+function HostSideVmRow(props: VmRowProps) {
+  const { target, host, range } = props;
   const strips = useVmStrips(target, host, range);
   return <Row target={target} strips={strips} reportsUp={false} />;
 }
