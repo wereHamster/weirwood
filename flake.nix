@@ -14,6 +14,10 @@
       ];
     in
     {
+      packages = forAllSystems (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
+      });
+
       devShells = forAllSystems (
         system:
         let

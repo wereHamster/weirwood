@@ -10,6 +10,16 @@ The frontend lives in `web/` and is built with Vite, React, TanStack Router, Tan
 Its build output is embedded into the backend binary, so a single process serves everything.
 The development environment is defined in `flake.nix`; with `direnv` installed, run `direnv allow` to enter it automatically.
 
+## Installation
+
+The flake exports the daemon, with the web UI embedded, as `packages.<system>.default`.
+To use it in a NixOS configuration, add the flake as an input and install `inputs.weirwood.packages.${pkgs.stdenv.hostPlatform.system}.default`.
+The package also ships `share/weirwood/schema.sql` for creating the database and `share/weirwood/weirwood.example.toml` as a starting point for the configuration.
+
+```sh
+nix build github:wereHamster/weirwood
+```
+
 ## Local development
 
 The git-ignored `weirwood.toml` and `data/` directory hold a local configuration and database.
