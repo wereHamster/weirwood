@@ -1,27 +1,35 @@
 import * as stylex from "@stylexjs/stylex";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import type * as React from "react";
 
+import type { Target } from "../api";
+import { DeviceCard, HostCard, VmCard } from "../OverviewCards";
 import { targetsQuery } from "../queries";
-import { defaultRange } from "../ranges";
-import { TargetOverviewRow } from "../TargetOverviewRow";
+import { defaultRange, type RangeKey } from "../ranges";
 import { TimeRange } from "../TimeRange";
-import { groupTargets } from "../targetSections";
 import { colors } from "../tokens.stylex";
 import { UtilizationLegend } from "../UtilizationStrip";
 import { useSettledState } from "../useSettledState";
 import { bucketCount } from "../useUtilization";
+import { vmHost } from "../vmMetrics";
+
+type View = "compute" | "network";
+
+interface OverviewSearch {
+  view?: "network";
+}
 
 export const Route = createFileRoute("/")({
+  validateSearch: (search: Record<string, unknown>): OverviewSearch =>
+    search.view === "network" ? { view: "network" } : {},
   component: OverviewPage,
 });
 
 function OverviewPage() {
-  const { range = defaultRange } = Route.useSearch();
+  const { range = defaultRange, view = "compute" } = Route.useSearch();
   const targets = useQuery(targetsQuery);
   const settledState = useSettledState({ busy: targets.isPending, settling: targets.isFetching });
-
-  const groups = groupTargets(targets.data ?? []).filter((group) => group.targets.length > 0);
 
   return (
     <div {...stylex.props(styles.root)} {...settledState}>
@@ -31,25 +39,95 @@ function OverviewPage() {
           Average utilization per bucket, {bucketCount} buckets across the selected range
         </p>
       </header>
+      <nav aria-label="Overview" {...stylex.props(styles.tabs)}>
+        <ViewTab view="compute" current={view}>
+          Compute
+        </ViewTab>
+        <ViewTab view="network" current={view}>
+          Network
+        </ViewTab>
+      </nav>
       <div {...stylex.props(styles.controls)}>
         <TimeRange value={range} />
         <UtilizationLegend />
       </div>
       {targets.isError && <p {...stylex.props(styles.error)}>Could not load targets.</p>}
-      <div {...stylex.props(styles.columns)}>
-        {groups.map((group) => (
-          <section key={group.title} {...stylex.props(styles.section)}>
-            <h2 {...stylex.props(styles.sectionTitle)}>{group.title}</h2>
-            <ul {...stylex.props(styles.list)}>
-              {group.targets.map((target) => (
-                <TargetOverviewRow key={target.id} target={target} range={range} />
-              ))}
-            </ul>
-          </section>
-        ))}
+      <div {...stylex.props(styles.masonry)}>
+        {view === "compute" ? (
+          <ComputeCards targets={targets.data ?? []} range={range} />
+        ) : (
+          <NetworkCards targets={targets.data ?? []} range={range} />
+        )}
       </div>
     </div>
   );
+}
+
+interface ViewTabProps {
+  view: View;
+  current: View;
+  children: React.ReactNode;
+}
+
+function ViewTab(props: ViewTabProps) {
+  const { view, current, children } = props;
+  const selected = view === current;
+
+  return (
+    <Link
+      to="."
+      search={(prev) => ({ ...prev, view: view === "compute" ? undefined : view })}
+      aria-current={selected ? "page" : undefined}
+      {...stylex.props(styles.tab, selected && styles.tabSelected)}
+    >
+      {children}
+    </Link>
+  );
+}
+
+interface CardsProps {
+  targets: Target[];
+  range: RangeKey;
+}
+
+function isVm(target: Target): boolean {
+  return target.attributes["host.name"] !== undefined;
+}
+
+function ComputeCards(props: CardsProps) {
+  const { targets, range } = props;
+
+  const hosts = targets.filter((target) => target.kind !== "network" && !isVm(target));
+  const vms = targets.filter(isVm);
+  const vmsOf = (host: Target) => vms.filter((vm) => vm.attributes["host.name"] === host.name);
+  const orphans = vms.filter((vm) => !hosts.some((host) => host.name === vm.attributes["host.name"]));
+
+  return (
+    <>
+      {hosts.map((host) => (
+        <div key={host.id} {...stylex.props(styles.item)}>
+          <HostCard target={host} vms={vmsOf(host)} range={range} />
+        </div>
+      ))}
+      {orphans.map((vm) => (
+        <div key={vm.id} {...stylex.props(styles.item)}>
+          <VmCard target={vm} host={vmHost(vm, targets)} range={range} />
+        </div>
+      ))}
+    </>
+  );
+}
+
+function NetworkCards(props: CardsProps) {
+  const { targets, range } = props;
+
+  return targets
+    .filter((target) => target.kind === "network")
+    .map((device) => (
+      <div key={device.id} {...stylex.props(styles.item)}>
+        <DeviceCard target={device} range={range} />
+      </div>
+    ));
 }
 
 const styles = stylex.create({
@@ -69,6 +147,28 @@ const styles = stylex.create({
     color: colors.textMuted,
     fontSize: 14,
   },
+  tabs: {
+    display: "flex",
+    gap: 24,
+    borderBottomWidth: 1,
+    borderBottomStyle: "solid",
+    borderBottomColor: colors.border,
+  },
+  tab: {
+    marginBottom: -1,
+    paddingBlock: 8,
+    color: { default: colors.textMuted, ":hover": colors.text },
+    fontSize: 14,
+    fontWeight: 600,
+    textDecoration: "none",
+    borderBottomWidth: 2,
+    borderBottomStyle: "solid",
+    borderBottomColor: "transparent",
+  },
+  tabSelected: {
+    color: { default: colors.text, ":hover": colors.text },
+    borderBottomColor: colors.accent,
+  },
   controls: {
     display: "flex",
     flexWrap: "wrap",
@@ -78,30 +178,12 @@ const styles = stylex.create({
   error: {
     color: colors.danger,
   },
-  columns: {
-    display: "grid",
-    gridTemplateColumns: { default: "minmax(0, 1fr)", "@media (min-width: 1100px)": "repeat(2, minmax(0, 1fr))" },
-    alignItems: "start",
-    gap: 24,
+  masonry: {
+    columnCount: { default: 1, "@media (min-width: 1100px)": 2 },
+    columnGap: 24,
   },
-  section: {
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-  },
-  sectionTitle: {
-    margin: 0,
-    fontSize: 18,
-    fontWeight: 600,
-  },
-  list: {
-    margin: 0,
-    padding: 0,
-    listStyle: "none",
-    borderWidth: 1,
-    borderStyle: "solid",
-    borderColor: colors.border,
-    borderRadius: 10,
-    backgroundColor: colors.surface,
+  item: {
+    breakInside: "avoid",
+    paddingBottom: 24,
   },
 });

@@ -215,3 +215,18 @@ export function filesystems(result: QueryResult): Filesystem[] {
 function window(result: QueryResult) {
   return { from: result.from, to: result.to, step: result.step };
 }
+
+export const hostSpecsQuery: MetricQuery = {
+  selector: '{__name__=~"node_cpu_seconds_total|node_memory_MemTotal_bytes", mode=~"idle|"}',
+};
+
+export interface HostSpecs {
+  cpus: number | null;
+  memoryGiB: number | null;
+}
+
+export function hostSpecs(result: QueryResult): HostSpecs {
+  const cpus = result.series.filter((s) => s.labels.__name__ === "node_cpu_seconds_total").length;
+  const memory = result.series.find((s) => s.labels.__name__ === "node_memory_MemTotal_bytes")?.points.at(-1)?.[1];
+  return { cpus: cpus > 0 ? cpus : null, memoryGiB: memory === undefined ? null : memory / 2 ** 30 };
+}
