@@ -45,3 +45,19 @@ const wholePercent = new Intl.NumberFormat("en-US", { style: "percent", maximumF
 export function formatRatio(value: number): string {
   return wholePercent.format(value);
 }
+
+const precise = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+
+export function formatGiB(value: number): string {
+  return `${(Math.abs(value) < 10 ? precise : compact).format(value)} GiB`;
+}
+
+export function formatDuration(seconds: number): string {
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) {
+    return `${days}d ${hours}h`;
+  }
+  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}

@@ -5,14 +5,18 @@ mod exposition;
 mod query;
 mod scrape;
 mod selector;
+mod snmp;
 mod web;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use anyhow::Context;
 use tokio::{net::TcpListener, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
+
+/// Bounds a single SNMP request; a scrape issues several and is bounded as a whole by `scrape.timeout_secs`.
+const SNMP_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -39,14 +43,29 @@ async fn main() -> anyhow::Result<()> {
 
     let shutdown = CancellationToken::new();
     let mut scrapers = JoinSet::new();
-    for target in config.targets {
-        let target_id = db::upsert_target(&pool, &target).await?;
+    for target in &config.targets {
+        let target_id = db::upsert_target(&pool, target).await?;
+        let source = match target.source() {
+            config::Source::Prometheus { url } => scrape::Source::Prometheus {
+                client: client.clone(),
+                url: url.to_owned(),
+            },
+            config::Source::Snmp(snmp) => scrape::Source::Snmp(
+                snmp::Scraper::connect(snmp, SNMP_REQUEST_TIMEOUT.min(config.scrape.timeout()))
+                    .await
+                    .with_context(|| format!("target `{}`", target.name))?,
+            ),
+        };
+        let job = scrape::Job {
+            name: target.name.clone(),
+            target_id,
+            source,
+        };
         scrapers.spawn(scrape::run(
             pool.clone(),
-            client.clone(),
-            target,
-            target_id,
+            job,
             config.scrape.interval(),
+            config.scrape.timeout(),
             shutdown.clone(),
         ));
     }

@@ -49,8 +49,13 @@ export function LineChart(props: LineChartProps) {
   const dataMax = Math.max(0, ...series.flatMap((s) => s.points.map(([, value]) => value)));
   const y = scaleLinear()
     .domain([0, chart.max ?? (dataMax || 1)])
-    .nice()
     .range([height - margin.bottom, margin.top]);
+  if (chart.max === null) {
+    y.nice();
+  }
+  const capacity = chart.max;
+  const yTicks =
+    capacity === null ? y.ticks(4) : [...y.ticks(4).filter((tick) => y(tick) - y(capacity) > 16), capacity];
 
   const lineFor = line<Point>()
     .defined(([, value]) => value !== null)
@@ -122,14 +127,14 @@ export function LineChart(props: LineChartProps) {
     >
       {size && (
         <svg width={width} height={height} aria-hidden="true" {...stylex.props(styles.svg)}>
-          {y.ticks(4).map((tick) => (
+          {yTicks.map((tick) => (
             <g key={tick}>
               <line
                 x1={margin.left}
                 x2={width - margin.right}
                 y1={y(tick)}
                 y2={y(tick)}
-                {...stylex.props(tick === 0 ? styles.baseline : styles.grid)}
+                {...stylex.props(tick === 0 || tick === capacity ? styles.baseline : styles.grid)}
               />
               <text x={margin.left - 8} y={y(tick)} dy="0.32em" textAnchor="end" {...stylex.props(styles.tick)}>
                 {formatTick(tick)}

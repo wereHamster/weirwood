@@ -16,3 +16,13 @@ name = "vm-1"
 kind = "microvm"
 url = "http://vm-1:9100/metrics"
 ephemeral = true
+
+[[targets]]
+name = "switch-1"
+kind = "network"
+snmp = { address = "192.0.2.10", version = "2c", community = "public" }
+
+[[targets]]
+name = "router-1"
+kind = "network"
+snmp = { address = "192.0.2.1:161", version = "3", username = "weirwood", auth_password = "change-me", priv_password = "change-me" }

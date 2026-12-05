@@ -59,18 +59,22 @@ export const memoryQuery: MetricQuery = {
   by: ["__name__"],
 };
 
+const gibibyte = 1024 ** 3;
+
 export function memoryChart(result: QueryResult): ChartData {
   const total = seriesBy(result, "__name__", "node_memory_MemTotal_bytes");
   const available = byTimestamp(seriesBy(result, "__name__", "node_memory_MemAvailable_bytes"));
 
   const points: Sample[] = total.flatMap(([ts, value]): Sample[] => {
     const free = available.get(ts);
-    return free === undefined ? [] : [[ts, value - free]];
+    return free === undefined ? [] : [[ts, (value - free) / gibibyte]];
   });
+
+  const lastTotal = total.at(-1)?.[1];
 
   return {
     ...window(result),
-    max: total.at(-1)?.[1] ?? null,
+    max: lastTotal === undefined ? null : lastTotal / gibibyte,
     series: [{ key: "memory", label: "Memory", color: "peach", points }],
   };
 }
@@ -79,6 +83,19 @@ const interfacePattern = "en.*|eth.*|wl.*|tailscale.*";
 
 function isTailscale(device: string): boolean {
   return device.startsWith("tailscale");
+}
+
+export const networkCarrierQuery: MetricQuery = {
+  selector: `node_network_carrier{device=~"${interfacePattern}"}`,
+};
+
+export function devicesWithCarrier(result: QueryResult): Set<string> {
+  return new Set(
+    result.series
+      .filter((s) => (s.points.at(-1)?.[1] ?? 0) >= 1)
+      .map((s) => s.labels.device ?? "")
+      .filter((device) => device !== ""),
+  );
 }
 
 export const networkReceiveQuery: MetricQuery = {
@@ -103,9 +120,12 @@ export interface NetworkChartData extends ChartData {
 const tailscaleColor: SeriesColor = "magenta";
 const physicalColors = seriesColors.filter((color) => color !== tailscaleColor);
 
-export function networkChart(result: QueryResult): NetworkChartData {
+/**
+ * Without `carrier`, interfaces that had no traffic in the window are hidden instead.
+ */
+export function networkChart(result: QueryResult, carrier?: Set<string>): NetworkChartData {
   const active = result.series
-    .filter((s) => s.points.some(([, value]) => value > 0))
+    .filter((s) => (carrier ? carrier.has(s.labels.device ?? "") : s.points.some(([, value]) => value > 0)))
     .map((s) => ({ device: s.labels.device ?? "", points: s.points }))
     .sort((a, b) => Number(isTailscale(a.device)) - Number(isTailscale(b.device)) || a.device.localeCompare(b.device));
 
