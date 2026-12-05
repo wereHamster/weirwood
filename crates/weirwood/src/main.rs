@@ -33,7 +33,7 @@ async fn main() -> anyhow::Result<()> {
     let config = config::Config::load(&config_path)
         .with_context(|| format!("failed to load {}", config_path.display()))?;
 
-    let pool = db::connect(&config.database)
+    let db = db::Database::open(&config.database)
         .await
         .with_context(|| format!("failed to open {}", config.database.display()))?;
 
@@ -44,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
     let shutdown = CancellationToken::new();
     let mut scrapers = JoinSet::new();
     for target in &config.targets {
-        let target_id = db::upsert_target(&pool, target).await?;
+        let target_id = db::upsert_target(&db, target).await?;
         let source = match target.source() {
             None => continue,
             Some(config::Source::Prometheus { url }) => scrape::Source::Prometheus {
@@ -63,7 +63,7 @@ async fn main() -> anyhow::Result<()> {
             source,
         };
         scrapers.spawn(scrape::run(
-            pool.clone(),
+            db.clone(),
             job,
             config.scrape.interval(),
             config.scrape.timeout(),
@@ -74,21 +74,17 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %config.listen, targets = scrapers.len(), "weirwood started");
 
-    axum::serve(
-        listener,
-        api::router(pool.clone(), config.scrape.interval()),
-    )
-    .with_graceful_shutdown({
-        let shutdown = shutdown.clone();
-        async move {
-            shutdown_signal().await;
-            shutdown.cancel();
-        }
-    })
-    .await?;
+    axum::serve(listener, api::router(db, config.scrape.interval()))
+        .with_graceful_shutdown({
+            let shutdown = shutdown.clone();
+            async move {
+                shutdown_signal().await;
+                shutdown.cancel();
+            }
+        })
+        .await?;
 
     scrapers.join_all().await;
-    pool.close().await;
     Ok(())
 }
 

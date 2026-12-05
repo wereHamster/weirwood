@@ -8,7 +8,6 @@
   pnpmConfigHook,
   pkg-config,
   aws-lc,
-  sqlite,
 }:
 
 let
@@ -70,10 +69,7 @@ rustPlatform.buildRustPackage {
   cargoLock.lockFile = ../Cargo.lock;
 
   nativeBuildInputs = [ pkg-config ];
-  buildInputs = [
-    aws-lc
-    sqlite
-  ];
+  buildInputs = [ aws-lc ];
 
   preBuild = ''
     mkdir -p web
@@ -81,7 +77,6 @@ rustPlatform.buildRustPackage {
   '';
 
   postInstall = ''
-    install -Dm644 crates/weirwood/schema.sql $out/share/weirwood/schema.sql
     install -Dm644 crates/weirwood/weirwood.example.toml $out/share/weirwood/weirwood.example.toml
   '';
 

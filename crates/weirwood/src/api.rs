@@ -8,22 +8,21 @@ use axum::{
     routing::get,
 };
 use serde::Deserialize;
-use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::{
-    db,
+    db::{self, Database},
     query::{self, Aggregation, Window},
     selector::Selector,
 };
 
 #[derive(Clone)]
 struct AppState {
-    pool: SqlitePool,
+    db: Database,
     scrape_interval: Duration,
 }
 
-pub fn router(pool: SqlitePool, scrape_interval: Duration) -> Router {
+pub fn router(db: Database, scrape_interval: Duration) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/targets", get(targets))
@@ -32,20 +31,20 @@ pub fn router(pool: SqlitePool, scrape_interval: Duration) -> Router {
         .route("/api/series/{id}/samples", get(samples))
         .fallback(crate::web::handler)
         .with_state(AppState {
-            pool,
+            db,
             scrape_interval,
         })
 }
 
 async fn targets(State(state): State<AppState>) -> Result<Json<Vec<db::TargetRow>>, Error> {
-    Ok(Json(db::list_targets(&state.pool).await?))
+    Ok(Json(db::list_targets(&state.db).await?))
 }
 
 async fn series(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Vec<db::SeriesRow>>, Error> {
-    Ok(Json(db::list_series(&state.pool, id).await?))
+    Ok(Json(db::list_series(&state.db, id).await?))
 }
 
 #[derive(Deserialize)]
@@ -70,7 +69,7 @@ async fn samples(
     Query(range): Query<Range>,
 ) -> Result<Json<Vec<(i64, f64)>>, Error> {
     let (from, to) = range.resolve();
-    Ok(Json(db::list_samples(&state.pool, id, from, to).await?))
+    Ok(Json(db::list_samples(&state.db, id, from, to).await?))
 }
 
 #[derive(Deserialize)]
@@ -123,7 +122,7 @@ async fn run_query(
         aggregation: params.agg.map(|agg| (agg, by)),
     };
 
-    match query::run(&state.pool, id, &query, &window).await {
+    match query::run(&state.db, id, &query, &window).await {
         Ok(result) => Ok(Json(result)),
         Err(err @ query::Error::TooManySeries(_)) => Err(Error::BadRequest(err.to_string())),
         Err(err) => Err(Error::Internal(err.into())),

@@ -1,11 +1,13 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use sqlx::SqlitePool;
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::{db, exposition, snmp};
+use crate::{
+    db::{self, Database},
+    exposition, snmp,
+};
 
 pub enum Source {
     Prometheus {
@@ -40,7 +42,7 @@ pub struct Job {
 }
 
 pub async fn run(
-    pool: SqlitePool,
+    db: Database,
     job: Job,
     interval: Duration,
     timeout: Duration,
@@ -80,7 +82,7 @@ pub async fn run(
         });
 
         if let Err(err) =
-            db::insert_samples(&pool, job.target_id, ts, &samples, &mut series_ids).await
+            db::insert_samples(&db, job.target_id, ts, &samples, &mut series_ids).await
         {
             series_ids.clear();
             tracing::error!(target = %job.name, error = %err, "failed to store samples");

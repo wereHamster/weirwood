@@ -1,50 +1,89 @@
-use std::{collections::HashMap, path::Path, str::FromStr};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
+use anyhow::Context;
 use serde::Serialize;
-use sqlx::{
-    QueryBuilder, Row, Sqlite, SqlitePool,
-    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
-};
+use tokio::sync::{Mutex, MutexGuard};
+use turso::{Builder, Connection, Row, Rows, transaction::TransactionBehavior};
 use uuid::Uuid;
 
 use crate::{config, exposition::Sample};
 
-pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
-    let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", path.display()))?
-        .create_if_missing(false)
-        .journal_mode(SqliteJournalMode::Wal)
-        .synchronous(SqliteSynchronous::Normal)
-        .foreign_keys(true);
+const SCHEMA: &str = include_str!("../schema.sql");
 
-    Ok(SqlitePoolOptions::new().connect_with(options).await?)
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+pub struct Database {
+    db: turso::Database,
+    /// Serializes this process's writers. turso's busy handler polls for the lock instead of
+    /// queueing, so concurrent scrapers would otherwise starve each other into busy errors.
+    write: Arc<Mutex<()>>,
+}
+
+impl Database {
+    /// Opens the database at `path`, creating it and its tables if they do not exist.
+    pub async fn open(path: &Path) -> anyhow::Result<Self> {
+        let path = path
+            .to_str()
+            .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+        let db = Self {
+            db: Builder::new_local(path).build().await?,
+            write: Arc::default(),
+        };
+        db.connect().await?.execute_batch(SCHEMA).await?;
+        Ok(db)
+    }
+
+    pub async fn connect(&self) -> anyhow::Result<Connection> {
+        let conn = self.db.connect()?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.execute("PRAGMA foreign_keys = ON", ()).await?;
+        Ok(conn)
+    }
+
+    /// Connects for writing. Hold the guard until the connection's writes are committed.
+    pub async fn connect_writer(&self) -> anyhow::Result<(MutexGuard<'_, ()>, Connection)> {
+        let guard = self.write.lock().await;
+        Ok((guard, self.connect().await?))
+    }
+}
+
+pub async fn collect<T>(
+    mut rows: Rows,
+    mut f: impl FnMut(&Row) -> anyhow::Result<T>,
+) -> anyhow::Result<Vec<T>> {
+    let mut items = Vec::new();
+    while let Some(row) = rows.next().await? {
+        items.push(f(&row)?);
+    }
+    Ok(items)
 }
 
 pub fn target_id(name: &str) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_DNS, name.as_bytes())
 }
 
-pub async fn upsert_target(pool: &SqlitePool, target: &config::Target) -> anyhow::Result<Uuid> {
+pub async fn upsert_target(db: &Database, target: &config::Target) -> anyhow::Result<Uuid> {
     let id = target_id(&target.name);
-    sqlx::query(
+    let (_guard, conn) = db.connect_writer().await?;
+    conn.execute(
         "INSERT INTO targets (id, kind, name, attributes, ephemeral) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET
-           kind = excluded.kind,
-           name = excluded.name,
-           attributes = excluded.attributes,
-           ephemeral = excluded.ephemeral",
+             ON CONFLICT (id) DO UPDATE SET
+               kind = excluded.kind,
+               name = excluded.name,
+               attributes = excluded.attributes,
+               ephemeral = excluded.ephemeral",
+        (
+            id.as_bytes().as_slice(),
+            target.kind.as_str(),
+            target.name.as_str(),
+            serde_json::to_string(&target.resource_attributes())?,
+            target.ephemeral,
+        ),
     )
-    .bind(id.as_bytes().as_slice())
-    .bind(&target.kind)
-    .bind(&target.name)
-    .bind(serde_json::to_string(&target.resource_attributes())?)
-    .bind(target.ephemeral)
-    .execute(pool)
     .await?;
     Ok(id)
 }
-
-/// Three bound parameters per row keeps a batch well below SQLite's limit of 32766.
-const SAMPLE_BATCH_ROWS: usize = 1000;
 
 /// Ids of a target's series, keyed by metric and canonical attribute JSON.
 #[derive(Default)]
@@ -58,16 +97,30 @@ impl SeriesIds {
 }
 
 pub async fn insert_samples(
-    pool: &SqlitePool,
+    db: &Database,
     target_id: Uuid,
     ts: i64,
     samples: &[Sample],
     series_ids: &mut SeriesIds,
 ) -> anyhow::Result<()> {
-    let mut tx = pool.begin().await?;
+    let (_guard, mut conn) = db.connect_writer().await?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .await?;
+    let mut upsert_series = tx
+        .prepare(
+            "INSERT INTO series (target_id, metric, attributes) VALUES (?, ?, ?)
+             ON CONFLICT (target_id, metric, attributes) DO UPDATE SET metric = excluded.metric
+             RETURNING id",
+        )
+        .await?;
+    let mut insert_sample = tx
+        .prepare(
+            "INSERT INTO samples (series_id, ts, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        )
+        .await?;
 
     let mut new_series = Vec::new();
-    let mut rows = Vec::with_capacity(samples.len());
     for sample in samples {
         let key = (
             sample.metric.clone(),
@@ -76,30 +129,19 @@ pub async fn insert_samples(
         let series_id = match series_ids.0.get(&key) {
             Some(&id) => id,
             None => {
-                let id: i64 = sqlx::query_scalar(
-                    "INSERT INTO series (target_id, metric, attributes) VALUES (?, ?, ?)
-                     ON CONFLICT (target_id, metric, attributes) DO UPDATE SET metric = excluded.metric
-                     RETURNING id",
-                )
-                .bind(target_id.as_bytes().as_slice())
-                .bind(&key.0)
-                .bind(&key.1)
-                .fetch_one(&mut *tx)
-                .await?;
+                let id: i64 = upsert_series
+                    .query_row((
+                        target_id.as_bytes().as_slice(),
+                        key.0.as_str(),
+                        key.1.as_str(),
+                    ))
+                    .await?
+                    .get(0)?;
                 new_series.push((key, id));
                 id
             }
         };
-        rows.push((series_id, sample.value));
-    }
-
-    for batch in rows.chunks(SAMPLE_BATCH_ROWS) {
-        let mut query = QueryBuilder::<Sqlite>::new("INSERT INTO samples (series_id, ts, value) ");
-        query.push_values(batch, |mut row, &(series_id, value)| {
-            row.push_bind(series_id).push_bind(ts).push_bind(value);
-        });
-        query.push(" ON CONFLICT DO NOTHING");
-        query.build().execute(&mut *tx).await?;
+        insert_sample.execute((series_id, ts, sample.value)).await?;
     }
 
     tx.commit().await?;
@@ -116,21 +158,25 @@ pub struct TargetRow {
     ephemeral: bool,
 }
 
-pub async fn list_targets(pool: &SqlitePool) -> anyhow::Result<Vec<TargetRow>> {
-    sqlx::query("SELECT id, kind, name, attributes, ephemeral FROM targets ORDER BY name")
-        .fetch_all(pool)
+pub async fn list_targets(db: &Database) -> anyhow::Result<Vec<TargetRow>> {
+    let rows = db
+        .connect()
         .await?
-        .into_iter()
-        .map(|row| {
-            Ok(TargetRow {
-                id: Uuid::from_slice(row.get("id"))?,
-                kind: row.get("kind"),
-                name: row.get("name"),
-                attributes: serde_json::from_str(row.get("attributes"))?,
-                ephemeral: row.get("ephemeral"),
-            })
+        .query(
+            "SELECT id, kind, name, attributes, ephemeral FROM targets ORDER BY name",
+            (),
+        )
+        .await?;
+    collect(rows, |row| {
+        Ok(TargetRow {
+            id: Uuid::from_slice(&row.get::<Vec<u8>>(0)?)?,
+            kind: row.get(1)?,
+            name: row.get(2)?,
+            attributes: serde_json::from_str(&row.get::<String>(3)?)?,
+            ephemeral: row.get(4)?,
         })
-        .collect()
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -140,62 +186,50 @@ pub struct SeriesRow {
     attributes: serde_json::Value,
 }
 
-pub async fn list_series(pool: &SqlitePool, target_id: Uuid) -> anyhow::Result<Vec<SeriesRow>> {
-    sqlx::query(
-        "SELECT id, metric, attributes FROM series WHERE target_id = ? ORDER BY metric, attributes",
-    )
-    .bind(target_id.as_bytes().as_slice())
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|row| {
+pub async fn list_series(db: &Database, target_id: Uuid) -> anyhow::Result<Vec<SeriesRow>> {
+    let rows = db
+        .connect()
+        .await?
+        .query(
+            "SELECT id, metric, attributes FROM series WHERE target_id = ? ORDER BY metric, attributes",
+            (target_id.as_bytes().as_slice(),),
+        )
+        .await?;
+    collect(rows, |row| {
         Ok(SeriesRow {
-            id: row.get("id"),
-            metric: row.get("metric"),
-            attributes: serde_json::from_str(row.get("attributes"))?,
+            id: row.get(0)?,
+            metric: row.get(1)?,
+            attributes: serde_json::from_str(&row.get::<String>(2)?)?,
         })
     })
-    .collect()
+    .await
 }
 
 pub async fn list_samples(
-    pool: &SqlitePool,
+    db: &Database,
     series_id: i64,
     from: i64,
     to: i64,
 ) -> anyhow::Result<Vec<(i64, f64)>> {
-    Ok(sqlx::query_as(
-        "SELECT ts, value FROM samples WHERE series_id = ? AND ts BETWEEN ? AND ? ORDER BY ts",
-    )
-    .bind(series_id)
-    .bind(from)
-    .bind(to)
-    .fetch_all(pool)
-    .await?)
+    let rows = db
+        .connect()
+        .await?
+        .query(
+            "SELECT ts, value FROM samples WHERE series_id = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+            (series_id, from, to),
+        )
+        .await?;
+    collect(rows, |row| Ok((row.get(0)?, row.get(1)?))).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn memory_pool() -> SqlitePool {
-        let options = SqliteConnectOptions::from_str("sqlite::memory:")
-            .unwrap()
-            .foreign_keys(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options)
-            .await
-            .unwrap();
-        sqlx::raw_sql(include_str!("../schema.sql"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        pool
-    }
-
-    async fn count(pool: &SqlitePool, query: &'static str) -> i64 {
-        sqlx::query_scalar(query).fetch_one(pool).await.unwrap()
+    async fn count(db: &Database, query: &str) -> i64 {
+        let conn = db.connect().await.unwrap();
+        let mut rows = conn.query(query, ()).await.unwrap();
+        rows.next().await.unwrap().unwrap().get(0).unwrap()
     }
 
     fn samples(n: usize) -> Vec<Sample> {
@@ -209,41 +243,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn caches_series_and_batches_samples() {
-        let pool = memory_pool().await;
+    async fn caches_series_and_inserts_samples() {
+        let db = Database::open(Path::new(":memory:")).await.unwrap();
         let target = target_id("host");
-        sqlx::query("INSERT INTO targets (id, kind, name) VALUES (?, 'host', 'host')")
-            .bind(target.as_bytes().as_slice())
-            .execute(&pool)
+        db.connect()
+            .await
+            .unwrap()
+            .execute(
+                "INSERT INTO targets (id, kind, name) VALUES (?, 'host', 'host')",
+                (target.as_bytes().as_slice(),),
+            )
             .await
             .unwrap();
 
         let samples = samples(2500);
         let mut series_ids = SeriesIds::default();
-        insert_samples(&pool, target, 100, &samples, &mut series_ids)
+        insert_samples(&db, target, 100, &samples, &mut series_ids)
             .await
             .unwrap();
-        insert_samples(&pool, target, 115, &samples, &mut series_ids)
+        insert_samples(&db, target, 115, &samples, &mut series_ids)
             .await
             .unwrap();
 
         assert_eq!(series_ids.0.len(), 2500);
-        assert_eq!(count(&pool, "SELECT count(*) FROM series").await, 2500);
-        assert_eq!(count(&pool, "SELECT count(*) FROM samples").await, 5000);
+        assert_eq!(count(&db, "SELECT count(*) FROM series").await, 2500);
+        assert_eq!(count(&db, "SELECT count(*) FROM samples").await, 5000);
 
-        sqlx::query("DELETE FROM series")
-            .execute(&pool)
+        db.connect()
+            .await
+            .unwrap()
+            .execute("DELETE FROM series", ())
             .await
             .unwrap();
+        assert_eq!(count(&db, "SELECT count(*) FROM samples").await, 0);
         assert!(
-            insert_samples(&pool, target, 130, &samples, &mut series_ids)
+            insert_samples(&db, target, 130, &samples, &mut series_ids)
                 .await
                 .is_err()
         );
         series_ids.clear();
-        insert_samples(&pool, target, 145, &samples, &mut series_ids)
+        insert_samples(&db, target, 145, &samples, &mut series_ids)
             .await
             .unwrap();
-        assert_eq!(count(&pool, "SELECT count(*) FROM samples").await, 2500);
+        assert_eq!(count(&db, "SELECT count(*) FROM samples").await, 2500);
     }
 }

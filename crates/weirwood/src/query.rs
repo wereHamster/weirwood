@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::selector::{NAME_LABEL, Selector};
+use crate::{
+    db::{self, Database},
+    selector::{NAME_LABEL, Selector},
+};
 
 const MAX_SERIES: usize = 2000;
 
@@ -74,34 +76,38 @@ pub enum Error {
     #[error("selector matches {0} series, more than the limit of {MAX_SERIES}")]
     TooManySeries(usize),
     #[error(transparent)]
-    Database(#[from] sqlx::Error),
+    Database(#[from] anyhow::Error),
+    #[error(transparent)]
+    Turso(#[from] turso::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
 
 pub async fn run(
-    pool: &SqlitePool,
+    db: &Database,
     target_id: Uuid,
     query: &Query,
     window: &Window,
 ) -> Result<QueryResult, Error> {
-    let candidates: Vec<(i64, String, String)> = match &query.selector.metric {
+    let conn = db.connect().await?;
+    let rows = match &query.selector.metric {
         Some(metric) => {
-            sqlx::query_as(
+            conn.query(
                 "SELECT id, metric, attributes FROM series WHERE target_id = ? AND metric = ?",
+                (target_id.as_bytes().as_slice(), metric.as_str()),
             )
-            .bind(target_id.as_bytes().as_slice())
-            .bind(metric)
-            .fetch_all(pool)
             .await?
         }
         None => {
-            sqlx::query_as("SELECT id, metric, attributes FROM series WHERE target_id = ?")
-                .bind(target_id.as_bytes().as_slice())
-                .fetch_all(pool)
-                .await?
+            conn.query(
+                "SELECT id, metric, attributes FROM series WHERE target_id = ?",
+                (target_id.as_bytes().as_slice(),),
+            )
+            .await?
         }
     };
+    let candidates: Vec<(i64, String, String)> =
+        db::collect(rows, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).await?;
 
     let mut selected = HashMap::new();
     for (id, metric, attributes) in candidates {
@@ -116,16 +122,16 @@ pub async fn run(
     }
 
     let ids = serde_json::to_string(&selected.keys().collect::<Vec<_>>())?;
-    let rows: Vec<(i64, i64, f64)> = sqlx::query_as(
-        "SELECT series_id, ts, value FROM samples
-         WHERE series_id IN (SELECT value FROM json_each(?)) AND ts BETWEEN ? AND ?
-         ORDER BY series_id, ts",
-    )
-    .bind(ids)
-    .bind(window.from)
-    .bind(window.to)
-    .fetch_all(pool)
-    .await?;
+    let rows = conn
+        .query(
+            "SELECT series_id, ts, value FROM samples
+             WHERE series_id IN (SELECT value FROM json_each(?)) AND ts BETWEEN ? AND ?
+             ORDER BY series_id, ts",
+            (ids, window.from, window.to),
+        )
+        .await?;
+    let rows: Vec<(i64, i64, f64)> =
+        db::collect(rows, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).await?;
 
     let mut raw: HashMap<i64, Vec<(i64, f64)>> = HashMap::new();
     for (id, ts, value) in rows {
@@ -212,6 +218,54 @@ fn aggregate(series: Vec<Series>, aggregation: Aggregation, by: &[String]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn selects_samples_of_matching_series() {
+        let db = Database::open(std::path::Path::new(":memory:"))
+            .await
+            .unwrap();
+        let target = db::target_id("host");
+        db.connect()
+            .await
+            .unwrap()
+            .execute(
+                "INSERT INTO targets (id, kind, name) VALUES (?, 'host', 'host')",
+                (target.as_bytes().as_slice(),),
+            )
+            .await
+            .unwrap();
+        let samples: Vec<_> = ["a", "b", "c"]
+            .into_iter()
+            .map(|device| crate::exposition::Sample {
+                metric: "node_test".to_owned(),
+                labels: [("device".to_owned(), device.to_owned())].into(),
+                value: 1.0,
+            })
+            .collect();
+        let mut series_ids = db::SeriesIds::default();
+        for ts in [100, 115, 130] {
+            db::insert_samples(&db, target, ts, &samples, &mut series_ids)
+                .await
+                .unwrap();
+        }
+
+        let query = Query {
+            selector: "node_test{device=~\"a|c\"}".parse().unwrap(),
+            rate: false,
+            aggregation: None,
+        };
+        let result = run(&db, target, &query, &Window::new(100, 130, 300, 15))
+            .await
+            .unwrap();
+
+        let mut devices: Vec<_> = result
+            .series
+            .iter()
+            .map(|series| (series.labels["device"].as_str(), series.points.len()))
+            .collect();
+        devices.sort();
+        assert_eq!(devices, [("a", 3), ("c", 3)]);
+    }
 
     #[test]
     fn step_is_at_least_the_scrape_interval() {

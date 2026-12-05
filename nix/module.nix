@@ -27,16 +27,7 @@ in
         Path to the weirwood configuration file.
         It is passed to the service as a systemd credential, so it may be owned by root and contain SNMP credentials.
         A string path is read at runtime; a Nix path literal is copied into the world-readable Nix store.
-        Its `database` must be an absolute path, and must equal {option}`services.weirwood.database`.
-      '';
-    };
-
-    database = lib.mkOption {
-      type = lib.types.str;
-      default = "/var/lib/weirwood/weirwood.db";
-      description = ''
-        Path to the SQLite database.
-        If it does not exist when the service starts, it is created from the schema shipped with the package.
+        Its `database` must be an absolute path inside `/var/lib/weirwood`, the only directory the service can write to.
       '';
     };
   };
@@ -50,13 +41,6 @@ in
       wants = [ "network-online.target" ];
       after = wants;
       wantedBy = [ "multi-user.target" ];
-
-      preStart = ''
-        if [ ! -e ${lib.escapeShellArg cfg.database} ]; then
-          ${lib.getExe' pkgs.sqlite "sqlite3"} ${lib.escapeShellArg cfg.database} \
-            < ${cfg.package}/share/weirwood/schema.sql
-        fi
-      '';
 
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package} \${CREDENTIALS_DIRECTORY}/config.toml";

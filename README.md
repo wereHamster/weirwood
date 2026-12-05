@@ -13,7 +13,7 @@ The development environment is defined in `flake.nix`; with `direnv` installed, 
 ## Installation
 
 The flake exports the daemon, with the web UI embedded, as `packages.<system>.default`, and a NixOS module as `nixosModules.default`.
-The module runs weirwood as a systemd service and creates the database on first start.
+The module runs weirwood as a systemd service.
 
 ```nix
 {
@@ -36,7 +36,7 @@ The module runs weirwood as a systemd service and creates the database on first 
 ```
 
 The configuration file is passed to the service as a systemd credential, so it can be a root-owned secret that contains SNMP credentials.
-Its `database` must be `/var/lib/weirwood/weirwood.db`, or whatever `services.weirwood.database` is set to.
+Its `database` must be a path inside `/var/lib/weirwood`, e.g. `/var/lib/weirwood/weirwood.db`, the only directory the service can write to.
 The package ships `share/weirwood/weirwood.example.toml` as a starting point.
 
 `nix flake check` runs a NixOS VM test of the module on Linux.
@@ -45,10 +45,10 @@ The package ships `share/weirwood/weirwood.example.toml` as a starting point.
 
 The git-ignored `weirwood.toml` and `data/` directory hold a local configuration and database.
 A relative `database` path is resolved against the directory of the configuration file.
+weirwood creates the database and its tables on startup if they do not exist.
 
 ```sh
 mkdir -p data
-sqlite3 data/weirwood.db < crates/weirwood/schema.sql
 cp crates/weirwood/weirwood.example.toml weirwood.toml
 pnpm install
 pnpm --dir web build
