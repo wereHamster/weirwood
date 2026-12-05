@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       forAllSystems = nixpkgs.lib.genAttrs [
         "x86_64-linux"
@@ -14,6 +14,15 @@
       ];
     in
     {
+      nixosModules = rec {
+        default = weirwood;
+        weirwood = import ./nix/module.nix self;
+      };
+
+      checks = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (system: {
+        module = import ./nix/test.nix self { pkgs = nixpkgs.legacyPackages.${system}; };
+      });
+
       packages = forAllSystems (system: {
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
       });

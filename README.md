@@ -12,13 +12,34 @@ The development environment is defined in `flake.nix`; with `direnv` installed, 
 
 ## Installation
 
-The flake exports the daemon, with the web UI embedded, as `packages.<system>.default`.
-To use it in a NixOS configuration, add the flake as an input and install `inputs.weirwood.packages.${pkgs.stdenv.hostPlatform.system}.default`.
-The package also ships `share/weirwood/schema.sql` for creating the database and `share/weirwood/weirwood.example.toml` as a starting point for the configuration.
+The flake exports the daemon, with the web UI embedded, as `packages.<system>.default`, and a NixOS module as `nixosModules.default`.
+The module runs weirwood as a systemd service and creates the database on first start.
 
-```sh
-nix build github:wereHamster/weirwood
+```nix
+{
+  inputs.weirwood.url = "github:wereHamster/weirwood";
+
+  outputs = { nixpkgs, weirwood, ... }: {
+    nixosConfigurations.server = nixpkgs.lib.nixosSystem {
+      modules = [
+        weirwood.nixosModules.default
+        {
+          services.weirwood = {
+            enable = true;
+            configFile = "/run/secrets/weirwood.toml";
+          };
+        }
+      ];
+    };
+  };
+}
 ```
+
+The configuration file is passed to the service as a systemd credential, so it can be a root-owned secret that contains SNMP credentials.
+Its `database` must be `/var/lib/weirwood/weirwood.db`, or whatever `services.weirwood.database` is set to.
+The package ships `share/weirwood/weirwood.example.toml` as a starting point.
+
+`nix flake check` runs a NixOS VM test of the module on Linux.
 
 ## Local development
 
