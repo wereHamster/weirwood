@@ -46,6 +46,7 @@ pub async fn run(
     timeout: Duration,
     shutdown: CancellationToken,
 ) {
+    let mut series_ids = db::SeriesIds::default();
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -78,7 +79,10 @@ pub async fn run(
             value: if up { 1.0 } else { 0.0 },
         });
 
-        if let Err(err) = db::insert_samples(&pool, job.target_id, ts, &samples).await {
+        if let Err(err) =
+            db::insert_samples(&pool, job.target_id, ts, &samples, &mut series_ids).await
+        {
+            series_ids.clear();
             tracing::error!(target = %job.name, error = %err, "failed to store samples");
         } else {
             tracing::debug!(target = %job.name, samples = samples.len(), "scraped");
