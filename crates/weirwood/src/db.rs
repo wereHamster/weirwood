@@ -21,7 +21,7 @@ pub struct Database {
 }
 
 impl Database {
-    /// Opens the database at `path`, creating it and its tables if they do not exist.
+    /// Opens the database at `path`. A missing or empty database is created from the schema.
     pub async fn open(path: &Path) -> anyhow::Result<Self> {
         let path = path
             .to_str()
@@ -30,7 +30,17 @@ impl Database {
             db: Builder::new_local(path).build().await?,
             write: Arc::default(),
         };
-        db.connect().await?.execute_batch(SCHEMA).await?;
+        let conn = db.connect().await?;
+        let tables: i64 = conn
+            .query("SELECT count(*) FROM sqlite_schema", ())
+            .await?
+            .next()
+            .await?
+            .context("count(*) returned no row")?
+            .get(0)?;
+        if tables == 0 {
+            conn.execute_batch(SCHEMA).await?;
+        }
         Ok(db)
     }
 
@@ -67,7 +77,7 @@ pub async fn upsert_target(db: &Database, target: &config::Target) -> anyhow::Re
     let id = target_id(&target.name);
     let (_guard, conn) = db.connect_writer().await?;
     conn.execute(
-        "INSERT INTO targets (id, kind, name, attributes, ephemeral) VALUES (?, ?, ?, ?, ?)
+        "INSERT INTO target (id, kind, name, attributes, ephemeral) VALUES (?, ?, ?, ?, ?)
              ON CONFLICT (id) DO UPDATE SET
                kind = excluded.kind,
                name = excluded.name,
@@ -116,7 +126,7 @@ pub async fn insert_samples(
         .await?;
     let mut insert_sample = tx
         .prepare(
-            "INSERT INTO samples (series_id, ts, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            "INSERT INTO sample (series_id, ts, value) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
         )
         .await?;
 
@@ -163,7 +173,7 @@ pub async fn list_targets(db: &Database) -> anyhow::Result<Vec<TargetRow>> {
         .connect()
         .await?
         .query(
-            "SELECT id, kind, name, attributes, ephemeral FROM targets ORDER BY name",
+            "SELECT id, kind, name, attributes, ephemeral FROM target ORDER BY name",
             (),
         )
         .await?;
@@ -215,7 +225,7 @@ pub async fn list_samples(
         .connect()
         .await?
         .query(
-            "SELECT ts, value FROM samples WHERE series_id = ? AND ts BETWEEN ? AND ? ORDER BY ts",
+            "SELECT ts, value FROM sample WHERE series_id = ? AND ts BETWEEN ? AND ? ORDER BY ts",
             (series_id, from, to),
         )
         .await?;
@@ -250,7 +260,7 @@ mod tests {
             .await
             .unwrap()
             .execute(
-                "INSERT INTO targets (id, kind, name) VALUES (?, 'host', 'host')",
+                "INSERT INTO target (id, kind, name) VALUES (?, 'host', 'host')",
                 (target.as_bytes().as_slice(),),
             )
             .await
@@ -267,7 +277,7 @@ mod tests {
 
         assert_eq!(series_ids.0.len(), 2500);
         assert_eq!(count(&db, "SELECT count(*) FROM series").await, 2500);
-        assert_eq!(count(&db, "SELECT count(*) FROM samples").await, 5000);
+        assert_eq!(count(&db, "SELECT count(*) FROM sample").await, 5000);
 
         db.connect()
             .await
@@ -275,7 +285,7 @@ mod tests {
             .execute("DELETE FROM series", ())
             .await
             .unwrap();
-        assert_eq!(count(&db, "SELECT count(*) FROM samples").await, 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM sample").await, 0);
         assert!(
             insert_samples(&db, target, 130, &samples, &mut series_ids)
                 .await
@@ -285,6 +295,6 @@ mod tests {
         insert_samples(&db, target, 145, &samples, &mut series_ids)
             .await
             .unwrap();
-        assert_eq!(count(&db, "SELECT count(*) FROM samples").await, 2500);
+        assert_eq!(count(&db, "SELECT count(*) FROM sample").await, 2500);
     }
 }

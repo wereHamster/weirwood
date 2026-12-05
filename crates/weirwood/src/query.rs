@@ -124,7 +124,7 @@ pub async fn run(
     let ids = serde_json::to_string(&selected.keys().collect::<Vec<_>>())?;
     let rows = conn
         .query(
-            "SELECT series_id, ts, value FROM samples
+            "SELECT series_id, ts, value FROM sample
              WHERE series_id IN (SELECT value FROM json_each(?)) AND ts BETWEEN ? AND ?
              ORDER BY series_id, ts",
             (ids, window.from, window.to),
@@ -229,7 +229,7 @@ mod tests {
             .await
             .unwrap()
             .execute(
-                "INSERT INTO targets (id, kind, name) VALUES (?, 'host', 'host')",
+                "INSERT INTO target (id, kind, name) VALUES (?, 'host', 'host')",
                 (target.as_bytes().as_slice(),),
             )
             .await
