@@ -10,6 +10,8 @@ pub struct Config {
     #[serde(default)]
     pub scrape: Scrape,
     #[serde(default)]
+    pub retention: Retention,
+    #[serde(default)]
     pub targets: Vec<Target>,
 }
 
@@ -36,6 +38,25 @@ impl Default for Scrape {
             interval_secs: 15,
             timeout_secs: 10,
         }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retention {
+    days: u64,
+}
+
+impl Retention {
+    /// How long samples are kept.
+    pub fn period(&self) -> Duration {
+        Duration::from_secs(self.days * 24 * 60 * 60)
+    }
+}
+
+impl Default for Retention {
+    fn default() -> Self {
+        Self { days: 100 }
     }
 }
 
@@ -134,6 +155,8 @@ impl Config {
                 && config.scrape.timeout_secs <= config.scrape.interval_secs,
             "scrape.timeout_secs must be positive and not exceed scrape.interval_secs"
         );
+
+        anyhow::ensure!(config.retention.days > 0, "retention.days must be positive");
 
         let mut names = std::collections::HashSet::new();
         for target in &config.targets {

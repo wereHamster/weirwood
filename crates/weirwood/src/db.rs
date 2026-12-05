@@ -232,9 +232,62 @@ pub async fn list_samples(
     collect(rows, |row| Ok((row.get(0)?, row.get(1)?))).await
 }
 
+/// Deletes up to `limit` samples older than `before`, returning how many were deleted.
+pub async fn delete_samples_before(db: &Database, before: i64, limit: i64) -> anyhow::Result<u64> {
+    let (_guard, conn) = db.connect_writer().await?;
+    Ok(conn
+        .execute(
+            "DELETE FROM sample WHERE rowid IN (SELECT rowid FROM sample WHERE ts < ? LIMIT ?)",
+            (before, limit),
+        )
+        .await?)
+}
+
+/// Deletes series without samples, returning how many were deleted.
+pub async fn delete_series_without_samples(db: &Database) -> anyhow::Result<u64> {
+    let (_guard, conn) = db.connect_writer().await?;
+    Ok(conn
+        .execute(
+            "DELETE FROM series WHERE NOT EXISTS (SELECT 1 FROM sample WHERE series_id = series.id)",
+            (),
+        )
+        .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn deletes_expired_samples_and_their_series() {
+        let db = Database::open(Path::new(":memory:")).await.unwrap();
+        let target = target_id("host");
+        db.connect()
+            .await
+            .unwrap()
+            .execute(
+                "INSERT INTO target (id, kind, name) VALUES (?, 'host', 'host')",
+                (target.as_bytes().as_slice(),),
+            )
+            .await
+            .unwrap();
+        let mut series_ids = SeriesIds::default();
+        insert_samples(&db, target, 100, &samples(10), &mut series_ids)
+            .await
+            .unwrap();
+        insert_samples(&db, target, 200, &samples(3), &mut series_ids)
+            .await
+            .unwrap();
+
+        assert_eq!(delete_samples_before(&db, 200, 4).await.unwrap(), 4);
+        assert_eq!(delete_samples_before(&db, 200, 4).await.unwrap(), 4);
+        assert_eq!(delete_samples_before(&db, 200, 4).await.unwrap(), 2);
+        assert_eq!(delete_samples_before(&db, 200, 4).await.unwrap(), 0);
+        assert_eq!(count(&db, "SELECT count(*) FROM sample").await, 3);
+
+        assert_eq!(delete_series_without_samples(&db).await.unwrap(), 7);
+        assert_eq!(count(&db, "SELECT count(*) FROM series").await, 3);
+    }
 
     async fn count(db: &Database, query: &str) -> i64 {
         let conn = db.connect().await.unwrap();

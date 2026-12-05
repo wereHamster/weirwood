@@ -3,6 +3,7 @@ mod config;
 mod db;
 mod exposition;
 mod query;
+mod retention;
 mod scrape;
 mod selector;
 mod snmp;
@@ -42,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
         .build()?;
 
     let shutdown = CancellationToken::new();
-    let mut scrapers = JoinSet::new();
+    let mut tasks = JoinSet::new();
     for target in &config.targets {
         let target_id = db::upsert_target(&db, target).await?;
         let source = match target.source() {
@@ -62,7 +63,7 @@ async fn main() -> anyhow::Result<()> {
             target_id,
             source,
         };
-        scrapers.spawn(scrape::run(
+        tasks.spawn(scrape::run(
             db.clone(),
             job,
             config.scrape.interval(),
@@ -71,8 +72,15 @@ async fn main() -> anyhow::Result<()> {
         ));
     }
 
+    let scraped = tasks.len();
+    tasks.spawn(retention::run(
+        db.clone(),
+        config.retention.period(),
+        shutdown.clone(),
+    ));
+
     let listener = TcpListener::bind(config.listen).await?;
-    tracing::info!(listen = %config.listen, targets = scrapers.len(), "weirwood started");
+    tracing::info!(listen = %config.listen, targets = scraped, "weirwood started");
 
     axum::serve(listener, api::router(db, config.scrape.interval()))
         .with_graceful_shutdown({
@@ -84,7 +92,7 @@ async fn main() -> anyhow::Result<()> {
         })
         .await?;
 
-    scrapers.join_all().await;
+    tasks.join_all().await;
     Ok(())
 }
 

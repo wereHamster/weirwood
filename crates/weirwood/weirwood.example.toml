@@ -5,6 +5,9 @@ listen = "127.0.0.1:9215"
 interval_secs = 15
 timeout_secs = 10
 
+[retention]
+days = 100
+
 [[targets]]
 name = "server-1"
 kind = "host"
