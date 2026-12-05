@@ -4,23 +4,15 @@ import { Link, useMatchRoute } from "@tanstack/react-router";
 
 import type { Target } from "./api";
 import { targetsQuery } from "./queries";
+import { groupTargets } from "./targetSections";
 import { colors } from "./tokens.stylex";
 import { useSettledState } from "./useSettledState";
-
-const sections = [
-  { title: "Network", kinds: ["network"] },
-  { title: "Physical hosts", kinds: ["host"] },
-  { title: "Virtual machines", kinds: ["vm", "microvm"] },
-];
-
-const knownKinds = new Set(sections.flatMap((section) => section.kinds));
 
 export function Sidebar() {
   const query = useQuery(targetsQuery);
   const settledState = useSettledState({ busy: query.isPending, settling: query.isFetching });
 
-  const targets = query.data ?? [];
-  const other = targets.filter((target) => !knownKinds.has(target.kind));
+  const groups = groupTargets(query.data ?? []);
 
   return (
     <nav aria-label="Targets" {...stylex.props(styles.root)} {...settledState}>
@@ -28,15 +20,9 @@ export function Sidebar() {
         weirwood
       </Link>
       {query.isError && <p {...stylex.props(styles.error)}>Could not load targets.</p>}
-      {sections.map((section) => (
-        <SidebarSection
-          key={section.title}
-          title={section.title}
-          targets={targets.filter((target) => section.kinds.includes(target.kind))}
-          loading={query.isPending}
-        />
+      {groups.map((group) => (
+        <SidebarSection key={group.title} title={group.title} targets={group.targets} loading={query.isPending} />
       ))}
-      {other.length > 0 && <SidebarSection title="Other" targets={other} loading={false} />}
     </nav>
   );
 }
