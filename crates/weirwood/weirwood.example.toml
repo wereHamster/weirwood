@@ -1,5 +1,5 @@
 database = "/var/lib/weirwood/weirwood.db"
-listen = "127.0.0.1:8080"
+listen = "127.0.0.1:9215"
 
 [scrape]
 interval_secs = 15

@@ -13,7 +13,7 @@ pkgs.testers.runNixOSTest {
       enable = true;
       configFile = pkgs.writeText "weirwood.toml" ''
         database = "/var/lib/weirwood/weirwood.db"
-        listen = "127.0.0.1:8080"
+        listen = "127.0.0.1:9215"
 
         [scrape]
         interval_secs = 2
@@ -29,14 +29,14 @@ pkgs.testers.runNixOSTest {
 
   testScript = ''
     machine.wait_for_unit("weirwood.service")
-    machine.wait_for_open_port(8080)
-    machine.succeed("curl -sf http://127.0.0.1:8080/ | grep -q '<div id=\"root\">'")
+    machine.wait_for_open_port(9215)
+    machine.succeed("curl -sf http://127.0.0.1:9215/ | grep -q '<div id=\"root\">'")
     machine.wait_until_succeeds(
-        "curl -sf http://127.0.0.1:8080/api/targets | grep -q '\"name\":\"machine\"'"
+        "curl -sf http://127.0.0.1:9215/api/targets | grep -q '\"name\":\"machine\"'"
     )
     machine.wait_until_succeeds(
-        "id=$(curl -sf http://127.0.0.1:8080/api/targets | ${pkgs.jq}/bin/jq -r '.[0].id'); "
-        + "curl -sf \"http://127.0.0.1:8080/api/targets/$id/query?selector=up\" | grep -q '1.0'"
+        "id=$(curl -sf http://127.0.0.1:9215/api/targets | ${pkgs.jq}/bin/jq -r '.[0].id'); "
+        + "curl -sf \"http://127.0.0.1:9215/api/targets/$id/query?selector=up\" | grep -q '1.0'"
     )
     machine.systemctl("restart weirwood.service")
     machine.wait_for_unit("weirwood.service")

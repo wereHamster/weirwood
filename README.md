@@ -59,8 +59,8 @@ In `weirwood.toml`, set `database = "data/weirwood.db"` and list the hosts that 
 
 Debug builds read `web/dist` from disk on every request, so a running daemon serves the output of the latest `pnpm --dir web build` without a restart.
 Release builds embed `web/dist` at compile time, so build the frontend first.
-For hot reloading, run `pnpm --dir web dev`, which proxies `/api` to the daemon on port 8080.
-Set `WEIRWOOD_API` (e.g. `WEIRWOOD_API=http://server:8080 pnpm --dir web dev`) to develop the UI against a remote daemon.
+For hot reloading, run `pnpm --dir web dev`, which proxies `/api` to the daemon on port 9215.
+Set `WEIRWOOD_API` (e.g. `WEIRWOOD_API=http://server:9215 pnpm --dir web dev`) to develop the UI against a remote daemon.
 
 ## Query API
 
