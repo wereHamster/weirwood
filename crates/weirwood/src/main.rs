@@ -3,6 +3,7 @@ mod config;
 mod db;
 mod exposition;
 mod scrape;
+mod web;
 
 use std::path::PathBuf;
 

@@ -1,0 +1,7 @@
+packages:
+  - web
+
+strictDepBuilds: true
+allowBuilds: {}
+
+minimumReleaseAge: 21600

@@ -19,6 +19,7 @@ pub fn router(pool: SqlitePool) -> Router {
         .route("/api/targets", get(targets))
         .route("/api/targets/{id}/series", get(series))
         .route("/api/series/{id}/samples", get(samples))
+        .fallback(crate::web::handler)
         .with_state(pool)
 }
 

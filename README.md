@@ -6,7 +6,8 @@ The goal is a single, low-overhead service that gives a clear picture of what is
 
 The repository is a monorepo.
 The backend is a Rust workspace under `crates/`, which contains the collector and the HTTP API that serves both the data and the web UI.
-The frontend will live in `web/` and be built with Vite, React, and TanStack Router.
+The frontend lives in `web/` and is built with Vite, React, TanStack Router, TanStack Query, and StyleX.
+Its build output is embedded into the backend binary, so a single process serves everything.
 The development environment is defined in `flake.nix`; with `direnv` installed, run `direnv allow` to enter it automatically.
 
 ## Local development
@@ -18,7 +19,13 @@ A relative `database` path is resolved against the directory of the configuratio
 mkdir -p data
 sqlite3 data/weirwood.db < crates/weirwood/schema.sql
 cp crates/weirwood/weirwood.example.toml weirwood.toml
+pnpm install
+pnpm --dir web build
 cargo run -- weirwood.toml
 ```
 
 In `weirwood.toml`, set `database = "data/weirwood.db"` and list the hosts that expose a node exporter as `[[targets]]`.
+
+Debug builds read `web/dist` from disk on every request, so a running daemon serves the output of the latest `pnpm --dir web build` without a restart.
+Release builds embed `web/dist` at compile time, so build the frontend first.
+For hot reloading, run `pnpm --dir web dev`, which proxies `/api` to the daemon on port 8080.

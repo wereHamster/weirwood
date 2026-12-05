@@ -29,6 +29,9 @@
               rust-analyzer
               nil
               sqlite
+              nodejs
+              pnpm
+              biome
               nixfmt
               direnv
               nix-direnv
