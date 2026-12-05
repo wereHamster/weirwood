@@ -1,4 +1,5 @@
 mod api;
+mod charts;
 mod config;
 mod db;
 mod exposition;
@@ -52,15 +53,18 @@ async fn main() -> anyhow::Result<()> {
     let listener = TcpListener::bind(config.listen).await?;
     tracing::info!(listen = %config.listen, targets = scrapers.len(), "weirwood started");
 
-    axum::serve(listener, api::router(pool.clone()))
-        .with_graceful_shutdown({
-            let shutdown = shutdown.clone();
-            async move {
-                shutdown_signal().await;
-                shutdown.cancel();
-            }
-        })
-        .await?;
+    axum::serve(
+        listener,
+        api::router(pool.clone(), config.scrape.interval()),
+    )
+    .with_graceful_shutdown({
+        let shutdown = shutdown.clone();
+        async move {
+            shutdown_signal().await;
+            shutdown.cancel();
+        }
+    })
+    .await?;
 
     scrapers.join_all().await;
     pool.close().await;

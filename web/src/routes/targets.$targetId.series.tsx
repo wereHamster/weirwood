@@ -8,11 +8,11 @@ import { QueryState } from "../QueryState";
 import { seriesQuery } from "../queries";
 import { colors, fonts } from "../tokens.stylex";
 
-export const Route = createFileRoute("/targets/$targetId")({
-  component: TargetPage,
+export const Route = createFileRoute("/targets/$targetId/series")({
+  component: SeriesPage,
 });
 
-function TargetPage() {
+function SeriesPage() {
   const { targetId } = Route.useParams();
   const query = useQuery(seriesQuery(targetId));
   const [filter, setFilter] = React.useState("");

@@ -14,6 +14,14 @@ export interface Series {
 
 export type Sample = [ts: number, value: number];
 
+export interface Chart {
+  from: number;
+  to: number;
+  step: number;
+  max: number | null;
+  points: Sample[];
+}
+
 export class HttpError extends Error {
   readonly status: number;
 

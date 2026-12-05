@@ -11,7 +11,8 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SeriesSeriesIdRouteImport } from './routes/series.$seriesId'
-import { Route as TargetsTargetIdRouteImport } from './routes/targets.$targetId'
+import { Route as TargetsTargetIdIndexRouteImport } from './routes/targets.$targetId.index'
+import { Route as TargetsTargetIdSeriesRouteImport } from './routes/targets.$targetId.series'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -23,40 +24,62 @@ const SeriesSeriesIdRoute = SeriesSeriesIdRouteImport.update({
   path: '/series/$seriesId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TargetsTargetIdRoute = TargetsTargetIdRouteImport.update({
-  id: '/targets/$targetId',
-  path: '/targets/$targetId',
+const TargetsTargetIdIndexRoute = TargetsTargetIdIndexRouteImport.update({
+  id: '/targets/$targetId/',
+  path: '/targets/$targetId/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TargetsTargetIdSeriesRoute = TargetsTargetIdSeriesRouteImport.update({
+  id: '/targets/$targetId/series',
+  path: '/targets/$targetId/series',
   getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/series/$seriesId': typeof SeriesSeriesIdRoute
-  '/targets/$targetId': typeof TargetsTargetIdRoute
+  '/targets/$targetId/series': typeof TargetsTargetIdSeriesRoute
+  '/targets/$targetId/': typeof TargetsTargetIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/series/$seriesId': typeof SeriesSeriesIdRoute
-  '/targets/$targetId': typeof TargetsTargetIdRoute
+  '/targets/$targetId/series': typeof TargetsTargetIdSeriesRoute
+  '/targets/$targetId': typeof TargetsTargetIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/series/$seriesId': typeof SeriesSeriesIdRoute
-  '/targets/$targetId': typeof TargetsTargetIdRoute
+  '/targets/$targetId/series': typeof TargetsTargetIdSeriesRoute
+  '/targets/$targetId/': typeof TargetsTargetIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/series/$seriesId' | '/targets/$targetId'
+  fullPaths:
+    | '/'
+    | '/series/$seriesId'
+    | '/targets/$targetId/series'
+    | '/targets/$targetId/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/series/$seriesId' | '/targets/$targetId'
-  id: '__root__' | '/' | '/series/$seriesId' | '/targets/$targetId'
+  to:
+    | '/'
+    | '/series/$seriesId'
+    | '/targets/$targetId/series'
+    | '/targets/$targetId'
+  id:
+    | '__root__'
+    | '/'
+    | '/series/$seriesId'
+    | '/targets/$targetId/series'
+    | '/targets/$targetId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SeriesSeriesIdRoute: typeof SeriesSeriesIdRoute
-  TargetsTargetIdRoute: typeof TargetsTargetIdRoute
+  TargetsTargetIdSeriesRoute: typeof TargetsTargetIdSeriesRoute
+  TargetsTargetIdIndexRoute: typeof TargetsTargetIdIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -75,11 +98,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SeriesSeriesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/targets/$targetId': {
-      id: '/targets/$targetId'
+    '/targets/$targetId/': {
+      id: '/targets/$targetId/'
       path: '/targets/$targetId'
-      fullPath: '/targets/$targetId'
-      preLoaderRoute: typeof TargetsTargetIdRouteImport
+      fullPath: '/targets/$targetId/'
+      preLoaderRoute: typeof TargetsTargetIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/targets/$targetId/series': {
+      id: '/targets/$targetId/series'
+      path: '/targets/$targetId/series'
+      fullPath: '/targets/$targetId/series'
+      preLoaderRoute: typeof TargetsTargetIdSeriesRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -88,7 +118,8 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SeriesSeriesIdRoute: SeriesSeriesIdRoute,
-  TargetsTargetIdRoute: TargetsTargetIdRoute,
+  TargetsTargetIdSeriesRoute: TargetsTargetIdSeriesRoute,
+  TargetsTargetIdIndexRoute: TargetsTargetIdIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
