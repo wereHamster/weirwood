@@ -46,11 +46,12 @@ async fn main() -> anyhow::Result<()> {
     for target in &config.targets {
         let target_id = db::upsert_target(&pool, target).await?;
         let source = match target.source() {
-            config::Source::Prometheus { url } => scrape::Source::Prometheus {
+            None => continue,
+            Some(config::Source::Prometheus { url }) => scrape::Source::Prometheus {
                 client: client.clone(),
                 url: url.to_owned(),
             },
-            config::Source::Snmp(snmp) => scrape::Source::Snmp(
+            Some(config::Source::Snmp(snmp)) => scrape::Source::Snmp(
                 snmp::Scraper::connect(snmp, SNMP_REQUEST_TIMEOUT.min(config.scrape.timeout()))
                     .await
                     .with_context(|| format!("target `{}`", target.name))?,

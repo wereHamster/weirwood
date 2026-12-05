@@ -3,12 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
 import type { Target } from "./api";
-import { metricQuery } from "./queries";
+import { metricQuery, targetsQuery } from "./queries";
 import type { RangeKey } from "./ranges";
 import { colors, statusColors } from "./tokens.stylex";
 import { UtilizationStrip } from "./UtilizationStrip";
-import { useDeviceStrips, useHostStrips } from "./useUtilization";
+import { useDeviceStrips, useHostStrips, useVmStrips } from "./useUtilization";
 import { isUp, upQuery } from "./utilization";
+import { vmHost } from "./vmMetrics";
 
 export interface TargetOverviewRowProps {
   target: Target;
@@ -18,11 +19,13 @@ export interface TargetOverviewRowProps {
 export function TargetOverviewRow(props: TargetOverviewRowProps) {
   const { target, range } = props;
 
-  return target.kind === "network" ? (
-    <DeviceRow target={target} range={range} />
-  ) : (
-    <HostRow target={target} range={range} />
-  );
+  if (target.kind === "network") {
+    return <DeviceRow target={target} range={range} />;
+  }
+  if (target.attributes["host.name"] !== undefined) {
+    return <VmRow target={target} range={range} />;
+  }
+  return <HostRow target={target} range={range} />;
 }
 
 function HostRow(props: TargetOverviewRowProps) {
@@ -37,17 +40,32 @@ function DeviceRow(props: TargetOverviewRowProps) {
   return <Row target={target} strips={strips} />;
 }
 
+function VmRow(props: TargetOverviewRowProps) {
+  const { target, range } = props;
+  const targets = useQuery(targetsQuery);
+  const host = vmHost(target, targets.data ?? []);
+  const strips = useVmStrips(target, host, range);
+  return <Row target={target} strips={strips} reportsUp={false} />;
+}
+
 export interface RowProps {
   target: Target;
   strips: ReturnType<typeof useHostStrips>;
+  /**
+   * Whether the target is scraped itself and therefore reports `up`.
+   *
+   * @defaultValue true
+   */
+  reportsUp?: boolean;
 }
 
 function Row(props: RowProps) {
-  const { target, strips } = props;
+  const { target, strips, reportsUp = true } = props;
 
   const up = useQuery({
     ...metricQuery(target.id, upQuery, { window: { lastSeconds: 120 }, points: 1 }),
     select: isUp,
+    enabled: reportsUp,
   });
 
   return (

@@ -8,6 +8,8 @@ import { targetsQuery } from "../queries";
 import { defaultRange } from "../ranges";
 import { TimeRange } from "../TimeRange";
 import { colors } from "../tokens.stylex";
+import { VmOverview } from "../VmOverview";
+import { vmHost } from "../vmMetrics";
 
 export const Route = createFileRoute("/targets/$targetId/")({
   component: TargetPage,
@@ -18,7 +20,8 @@ function TargetPage() {
   const { range = defaultRange } = Route.useSearch();
   const window = { range };
 
-  const target = useQuery({ ...targetsQuery, select: (targets) => targets.find((t) => t.id === targetId) });
+  const targets = useQuery(targetsQuery);
+  const target = { data: targets.data?.find((t) => t.id === targetId) };
 
   return (
     <div {...stylex.props(styles.root)}>
@@ -35,6 +38,8 @@ function TargetPage() {
       <TimeRange value={range} />
       {target.data?.kind === "network" ? (
         <NetworkDeviceOverview targetId={targetId} window={window} />
+      ) : target.data?.attributes["host.name"] !== undefined ? (
+        <VmOverview target={target.data} host={vmHost(target.data, targets.data ?? [])} window={window} />
       ) : (
         target.data && <HostOverview targetId={targetId} window={window} />
       )}

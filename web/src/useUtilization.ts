@@ -1,7 +1,7 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import * as React from "react";
 
-import type { QueryResult } from "./api";
+import type { QueryResult, Target } from "./api";
 import {
   deviceCpuChart,
   deviceCpuLoadQuery,
@@ -27,10 +27,11 @@ import {
   portUtilization,
   type Utilization,
 } from "./utilization";
+import { vmActive, vmActiveQuery } from "./vmMetrics";
 
 export const bucketCount = 60;
 
-export type StripKind = "cpu" | "memory" | "disk" | "link";
+export type StripKind = "cpu" | "memory" | "disk" | "link" | "state";
 
 export interface Strip {
   kind: StripKind;
@@ -109,4 +110,14 @@ export function useDeviceStrips(targetId: string, range: RangeKey): Strip[] {
     { kind: "memory", label: "Memory", query: memory },
     { kind: "link", label: "Ports", query: link },
   ];
+}
+
+export function useVmStrips(target: Target, host: Target | undefined, range: RangeKey): Strip[] {
+  const state = useQuery({
+    ...metricQuery(host?.id ?? "", vmActiveQuery(target), { window: { range }, points: bucketCount }),
+    select: vmActive,
+    enabled: host !== undefined,
+  });
+
+  return [{ kind: "state", label: "State", query: state }];
 }

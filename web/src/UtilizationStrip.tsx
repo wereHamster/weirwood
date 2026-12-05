@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { formatRatio, timeFormat } from "./format";
 import { chartColors, colors, statusColors } from "./tokens.stylex";
 import { useSettledState } from "./useSettledState";
-import type { Strip } from "./useUtilization";
+import type { Strip, StripKind } from "./useUtilization";
 import type { Utilization } from "./utilization";
 
 export type Level = "none" | "idle" | "normal" | "high" | "over";
@@ -20,10 +20,29 @@ const levelLabels: Record<Level, string> = {
   over: `Over ${formatRatio(overRatio)}`,
 };
 
-function levelOf(ratio: number | undefined, flagIdle: boolean): Level {
+const stateLabels: Record<Level, string> = {
+  none: "No data",
+  idle: "Running",
+  normal: "Running",
+  high: "Partly down",
+  over: "Down",
+};
+
+function labelOf(level: Level, kind: StripKind): string {
+  return (kind === "state" ? stateLabels : levelLabels)[level];
+}
+
+/**
+ * For `state`, the ratio is the share of the bucket in which the unit was active.
+ */
+function levelOf(ratio: number | undefined, kind: StripKind): Level {
   if (ratio === undefined) {
     return "none";
   }
+  if (kind === "state") {
+    return ratio >= 0.999 ? "normal" : ratio > 0 ? "high" : "over";
+  }
+  const flagIdle = kind === "cpu" || kind === "memory";
   if (ratio >= overRatio) {
     return "over";
   }
@@ -44,7 +63,7 @@ interface Run {
  * Splits the window into buckets of `step` seconds and merges neighbouring
  * buckets that share a level.
  */
-function runsOf(utilization: Utilization, flagIdle: boolean): Run[] {
+function runsOf(utilization: Utilization, kind: StripKind): Run[] {
   const { from, to, step, points } = utilization;
   const count = Math.max(1, Math.round((to - from) / step));
   const values = new Map(points.map(([ts, value]) => [Math.round((ts - from) / step), value]));
@@ -52,7 +71,7 @@ function runsOf(utilization: Utilization, flagIdle: boolean): Run[] {
   const runs: Run[] = [];
   for (let i = 0; i < count; i++) {
     const value = values.get(i);
-    const level = levelOf(value, flagIdle);
+    const level = levelOf(value, kind);
     const last = runs.at(-1);
     if (last && last.level === level) {
       last.count++;
@@ -75,11 +94,10 @@ export function UtilizationStrip(props: UtilizationStripProps) {
   const { query } = strip;
 
   const settledState = useSettledState({ busy: query.isPending, settling: query.isFetching });
-  const flagIdle = strip.kind === "cpu" || strip.kind === "memory";
   const utilization = query.data;
-  const runs = utilization ? runsOf(utilization, flagIdle) : [];
+  const runs = utilization ? runsOf(utilization, strip.kind) : [];
   const latest = utilization?.points.at(-1)?.[1];
-  const latestLevel = levelOf(latest, flagIdle);
+  const latestLevel = levelOf(latest, strip.kind);
 
   return (
     <div {...stylex.props(styles.root)} {...settledState}>
@@ -89,8 +107,8 @@ export function UtilizationStrip(props: UtilizationStripProps) {
         aria-label={`${strip.label}: ${
           runs
             .filter((run) => run.level === "over" || run.level === "high")
-            .map((run) => `${levelLabels[run.level]} from ${shortTime.format(run.start * 1000)}`)
-            .join(", ") || "no high utilization"
+            .map((run) => `${labelOf(run.level, strip.kind)} from ${shortTime.format(run.start * 1000)}`)
+            .join(", ") || (strip.kind === "state" ? "running throughout" : "no high utilization")
         }`}
         {...stylex.props(styles.bar, query.isPlaceholderData && styles.stale)}
       >
@@ -98,9 +116,9 @@ export function UtilizationStrip(props: UtilizationStripProps) {
           runs.map((run) => (
             <div
               key={run.start}
-              title={`${levelLabels[run.level]} · ${timeFormat.format(run.start * 1000)} – ${timeFormat.format(
+              title={`${labelOf(run.level, strip.kind)} · ${timeFormat.format(run.start * 1000)} – ${timeFormat.format(
                 (run.start + run.count * utilization.step) * 1000,
-              )}${run.peak === undefined ? "" : ` · peak ${formatRatio(run.peak)}`}`}
+              )}${run.peak === undefined || strip.kind === "state" ? "" : ` · peak ${formatRatio(run.peak)}`}`}
               style={{ flexGrow: run.count }}
               {...stylex.props(styles.run, levelVariants[run.level])}
             />
@@ -116,7 +134,7 @@ export function UtilizationStrip(props: UtilizationStripProps) {
                 ▲
               </span>
             )}
-            {formatRatio(latest)}
+            {strip.kind === "state" ? (latest >= 0.999 ? "Up" : "Down") : formatRatio(latest)}
           </>
         )}
       </span>

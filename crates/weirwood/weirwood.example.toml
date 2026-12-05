@@ -26,3 +26,9 @@ snmp = { address = "192.0.2.10", version = "2c", community = "public" }
 name = "router-1"
 kind = "network"
 snmp = { address = "192.0.2.1:161", version = "3", username = "weirwood", auth_password = "change-me", priv_password = "change-me" }
+
+[[targets]]
+name = "vm-2"
+kind = "microvm"
+host = "server-1"
+attributes = { vcpus = "2", memory = "4 GiB" }

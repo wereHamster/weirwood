@@ -46,6 +46,9 @@ pub struct Target {
     pub kind: String,
     url: Option<String>,
     snmp: Option<Snmp>,
+    /// Name of the target this one runs on. A target with a host need not be
+    /// scraped itself; its host-side metrics come from the host.
+    pub host: Option<String>,
     #[serde(default)]
     pub attributes: BTreeMap<String, String>,
     #[serde(default)]
@@ -58,12 +61,21 @@ pub enum Source<'a> {
 }
 
 impl Target {
-    pub fn source(&self) -> Source<'_> {
+    pub fn source(&self) -> Option<Source<'_>> {
         match (&self.url, &self.snmp) {
-            (Some(url), _) => Source::Prometheus { url },
-            (None, Some(snmp)) => Source::Snmp(snmp),
-            (None, None) => unreachable!("validated in Config::load"),
+            (Some(url), _) => Some(Source::Prometheus { url }),
+            (None, Some(snmp)) => Some(Source::Snmp(snmp)),
+            (None, None) => None,
         }
+    }
+
+    /// Configured attributes, plus the host as the OpenTelemetry `host.name` attribute.
+    pub fn resource_attributes(&self) -> BTreeMap<String, String> {
+        let mut attributes = self.attributes.clone();
+        if let Some(host) = &self.host {
+            attributes.insert("host.name".to_owned(), host.clone());
+        }
+        attributes
     }
 }
 
@@ -107,6 +119,12 @@ impl Config {
         if let Some(dir) = path.parent() {
             config.database = dir.join(&config.database);
         }
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        let config = self;
         anyhow::ensure!(
             config.scrape.interval_secs > 0,
             "scrape.interval_secs must be positive"
@@ -125,11 +143,58 @@ impl Config {
                 target.name
             );
             anyhow::ensure!(
-                target.url.is_some() != target.snmp.is_some(),
-                "target `{}` must set exactly one of `url` or `snmp`",
+                !(target.url.is_some() && target.snmp.is_some()),
+                "target `{}` must not set both `url` and `snmp`",
+                target.name
+            );
+            anyhow::ensure!(
+                target.url.is_some() || target.snmp.is_some() || target.host.is_some(),
+                "target `{}` must set `url`, `snmp`, or `host`",
                 target.name
             );
         }
-        Ok(config)
+        for target in &config.targets {
+            if let Some(host) = &target.host {
+                let host_target = config.targets.iter().find(|t| &t.name == host);
+                anyhow::ensure!(
+                    host_target.is_some_and(|t| t.host.is_none()),
+                    "target `{}` names `{host}` as its host, which must be another target without a host",
+                    target.name
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn validate(targets: &str) -> anyhow::Result<()> {
+        let config: Config = toml::from_str(&format!(
+            "database = \"db\"\nlisten = \"127.0.0.1:0\"\n{targets}"
+        ))?;
+        config.validate()
+    }
+
+    const HOST: &str =
+        "[[targets]]\nname = \"host\"\nkind = \"host\"\nurl = \"http://host:9100/metrics\"\n";
+
+    #[test]
+    fn accepts_a_target_that_only_names_its_host() {
+        let vm = "[[targets]]\nname = \"vm\"\nkind = \"microvm\"\nhost = \"host\"\n";
+        validate(&format!("{HOST}{vm}")).unwrap();
+    }
+
+    #[test]
+    fn rejects_an_unknown_host() {
+        let vm = "[[targets]]\nname = \"vm\"\nkind = \"microvm\"\nhost = \"missing\"\n";
+        assert!(validate(&format!("{HOST}{vm}")).is_err());
+    }
+
+    #[test]
+    fn rejects_a_target_without_url_snmp_or_host() {
+        assert!(validate("[[targets]]\nname = \"vm\"\nkind = \"microvm\"\n").is_err());
     }
 }

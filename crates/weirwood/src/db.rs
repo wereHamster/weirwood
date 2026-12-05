@@ -36,7 +36,7 @@ pub async fn upsert_target(pool: &SqlitePool, target: &config::Target) -> anyhow
     .bind(id.as_bytes().as_slice())
     .bind(&target.kind)
     .bind(&target.name)
-    .bind(serde_json::to_string(&target.attributes)?)
+    .bind(serde_json::to_string(&target.resource_attributes())?)
     .bind(target.ephemeral)
     .execute(pool)
     .await?;
